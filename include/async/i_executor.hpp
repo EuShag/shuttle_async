@@ -2,149 +2,155 @@
 // Created by Shagu on 12.10.2026.
 //
 
-#ifndef SHUTTLEENGINE_IEXECUTER_HPP
-#define SHUTTLEENGINE_IEXECUTER_HPP
+#ifndef SHUTTLEENGINE_IEXECUTOR_HPP
+#define SHUTTLEENGINE_IEXECUTOR_HPP
 
+#include <cassert>
 #include <coroutine>
+#include <cstddef>
+#include <memory>
+#include <new>
 
 #include <async/error.hpp>
-
+#include <async/detail/coroutine_frame_stack.hpp>
 #include "async_result.hpp"
 
 namespace shuttle::async {
 
     class IExecutor;
+    class IThreadPinnedExecutor;
 
-    enum class NodeState : uint32_t {
-        PENDING,   // Нода добавлена в стек, корутина еще выполняет await_suspend
-        SUSPEND,   // Корутина официально приостановлена и ждет сигнала
-        SIGNALED,  // Поток notify пришел раньше и разрешил не засыпать
-        CANCELLED
+    // =========================================================================
+    // ИНТЕРФЕЙС ТОКЕНА КООПЕРАТИВНОГО ОЖИДАНИЯ И СТЕКОВОЕ ХРАНИЛИЩЕ (IJoinToken)
+    // =========================================================================
+
+    inline constexpr std::size_t kMaxJoinTokenSize  = 32;
+    inline constexpr std::size_t kMaxJoinTokenAlign = alignof(std::max_align_t);
+
+    struct alignas(kMaxJoinTokenAlign) JoinTokenStorage {
+        std::byte buffer[kMaxJoinTokenSize];
     };
 
-    struct WaitNode {
-        std::coroutine_handle<>     handle{ nullptr };
-        IExecutor*                  executor{ nullptr };
-        std::atomic<NodeState>      nodeState{ NodeState::PENDING };
-        std::atomic_bool           parentCancelledFlag{ false };
+    class IJoinToken {
+    public:
+        virtual ~IJoinToken() = default;
+
+        // Крутит кооперативный цикл экзекьютора на текущем потоке
+        // (или паркует поток в BlockingScope), пока не будет вызван wake().
+        virtual void wait() noexcept = 0;
+
+        // Снимает заморозку с токена и будит экзекьютор-владелец, если тот спал.
+        // Вызывается строго один раз на основании атомарного перехода в CoroScope.
+        virtual void wake() noexcept = 0;
     };
 
-    /**
-     * @brief Non-owning information about the current thread's execution context.
-     *
-     * Executors set this on a worker thread and restore the previous value when
-     * leaving. Pointers and the dispatcher handle do not extend the lifetime of
-     * their corresponding objects.
-     */
-    struct alignas(64) ThreadContext {
-        /// Executor pinned to the current thread.
-        IExecutor* m_threadPinnedExecutor{};
-        /// Dispatcher coroutine for the current worker; empty outside a dispatcher.
-        std::coroutine_handle<> m_dispatcherCoroHandle{};
+    // RAII-владелец стекового IJoinToken: гарантирует вызов ~IJoinToken() при выходе из области видимости
+    class [[nodiscard]] ScopedJoinToken {
+    public:
+        ScopedJoinToken() noexcept = default;
+
+        ~ScopedJoinToken() noexcept {
+            reset();
+        }
+
+        ScopedJoinToken(const ScopedJoinToken&) = delete;
+        ScopedJoinToken& operator=(const ScopedJoinToken&) = delete;
+        ScopedJoinToken(ScopedJoinToken&&) = delete;
+        ScopedJoinToken& operator=(ScopedJoinToken&&) = delete;
+
+        // Конструирует конкретный наследник IJoinToken прямо во внутреннем SBO-буфере
+        template <typename TokenT, typename... Args>
+        TokenT* emplace(Args&&... args) noexcept {
+            static_assert(std::is_base_of_v<IJoinToken, TokenT>, "TokenT must derive from IJoinToken");
+            static_assert(sizeof(TokenT) <= kMaxJoinTokenSize, "TokenT exceeds kMaxJoinTokenSize");
+            static_assert(alignof(TokenT) <= kMaxJoinTokenAlign, "TokenT exceeds kMaxJoinTokenAlign");
+
+            reset();
+            auto* ptr = ::new (static_cast<void*>(m_buffer)) TokenT(std::forward<Args>(args)...);
+            m_token = ptr;
+            return ptr;
+        }
+
+        void reset() noexcept {
+            if (m_token != nullptr) {
+                std::destroy_at(m_token);
+                m_token = nullptr;
+            }
+        }
+
+        [[nodiscard]] bool hasValue() const noexcept { return m_token != nullptr; }
+        [[nodiscard]] IJoinToken* get() const noexcept { return m_token; }
+        [[nodiscard]] IJoinToken* operator->() const noexcept {
+            assert(m_token != nullptr && "Dereferencing empty ScopedJoinToken");
+            return m_token;
+        }
+        [[nodiscard]] explicit operator bool() const noexcept { return m_token != nullptr; }
+
+    private:
+        alignas(kMaxJoinTokenAlign) std::byte m_buffer[kMaxJoinTokenSize]{};
+        IJoinToken* m_token{nullptr};
     };
 
-    /**
-     * @brief Interface for enqueueing coroutine handles for execution.
-     *
-     * The implementation determines the thread and time at which resumption
-     * occurs. The supplied handle remains non-owning: the caller is responsible
-     * for the frame's lifetime. If enqueueing fails, the coroutine must not be
-     * considered transferred to the executor.
-     */
+    // =========================================================================
+    // БАЗОВЫЙ ИНТЕРФЕЙС ПЛАНИРОВЩИКА (IExecutor)
+    // =========================================================================
+
     class IExecutor {
     public:
-        /// Virtual destructor for the interface.
         virtual ~IExecutor() = default;
-        /**
-         * @brief Schedules a coroutine for execution.
-         * @param coro Valid handle to a coroutine owned by the caller.
-         * @return Success or an error, such as an invalid handle, a stopped
-         *         executor, or a queue rejection.
-         * @note Thread safety: implementations intended for cross-thread
-         *       submission must support concurrent calls.
-         */
-        [[nodiscard]] virtual Status execute(std::coroutine_handle<> coro) = 0;
 
-        /**
-         * @brief Returns the executor pinned to the current thread, if one is set.
-         * @return Non-owning pointer, or `nullptr` outside an executor context.
-         */
-        [[nodiscard]] static IExecutor* getThreadPinnedExecutor() noexcept {
-            return currentThreadContext.m_threadPinnedExecutor;
+        [[nodiscard]] virtual Status execute(
+            std::coroutine_handle<> coro) noexcept = 0;
+
+        [[nodiscard]] static IThreadPinnedExecutor* getThreadPinnedExecutor() noexcept {
+            return currentThreadPinnedExecutor;
         }
-
-        /**
-         * @brief Returns the dispatcher coroutine for the current thread.
-         * @return Non-owning handle, or an empty handle outside a dispatcher.
-         */
-        [[nodiscard]] static std::coroutine_handle<> getCurrentDispatcherCoroutine() noexcept {
-            return currentThreadContext.m_dispatcherCoroHandle;
-        }
-
-        struct SwitchExecutorAwaiter final {
-            IExecutor* targetExecutor{ nullptr };
-
-            // 1. Быстрая проверка до приостановки
-            bool await_ready(WaitNode* pWaitNode) noexcept {
-                return pWaitNode->parentCancelledFlag && pWaitNode->parentCancelledFlag.load(std::memory_order_acquire) && targetExecutor == getThreadPinnedExecutor();
-            }
-
-            // 2. Проверка непосредственно в момент планирования в очереди
-            bool await_suspend(std::coroutine_handle<> currentCoro, WaitNode* pWaitNode) noexcept {
-                // FAST-PATH ЗАЩИТА: Если отмена прилетела прямо во время вызова await_suspend,
-                // мы никуда не пушим задачу, а сразу возвращаем текущий хэндл текущему потоку!
-                if (pWaitNode->parentCancelledFlag && pWaitNode->parentCancelledFlag.load(std::memory_order_acquire)) [[unlikely]] {
-                    return false;
-                }
-
-                if (targetExecutor) [[likely]] {
-                    // Пушим в lock-free воронку нового экзекьютора с барьером памяти Release
-                    if (targetExecutor->execute(currentCoro)) [[likely]] {
-                        return true;
-                    }
-                }
-                return false;
-            }
-
-            // 3. Финальный замер статуса отмены после пробуждения на новом ядре
-            AsyncResult<void> await_resume(WaitNode* pWaitNode) noexcept {
-                bool const cancelled = pWaitNode->parentCancelledFlag && pWaitNode->parentCancelledFlag.load(std::memory_order_acquire);
-                return AsyncResult<void>{ .isCancelled = cancelled };
-            }
-        };
 
     protected:
-        /**
-         * @brief RAII scope for setting a thread's TLS context.
-         *
-         * Saves the previous context and restores it on destruction. The object
-         * must remain on the thread where it was created; copying is disabled.
-         */
-        class [[nodiscard]] ThreadContextGuard {
+        class [[nodiscard]] ThreadPinnedExecutorGuard {
         public:
-            /// Sets a new TLS context while saving the previous one.
-            /// @param context Context containing non-owning executor/handle pointers.
-            explicit ThreadContextGuard(ThreadContext context) noexcept
-                : m_previousContext{currentThreadContext} {
-                currentThreadContext = context;
+            explicit ThreadPinnedExecutorGuard(IThreadPinnedExecutor* threadPinnedExecutor) noexcept
+                : m_previousThreadPinnedExecutor{currentThreadPinnedExecutor} {
+                currentThreadPinnedExecutor = threadPinnedExecutor;
             }
-            /// Restores the context that was active before the guard was created.
-            ~ThreadContextGuard() noexcept {
-                currentThreadContext = m_previousContext;
+
+            ~ThreadPinnedExecutorGuard() noexcept {
+                currentThreadPinnedExecutor = m_previousThreadPinnedExecutor;
             }
-            ThreadContextGuard(const ThreadContextGuard&) = delete;
-            ThreadContextGuard& operator=(const ThreadContextGuard&) = delete;
+
+            ThreadPinnedExecutorGuard(const ThreadPinnedExecutorGuard&) = delete;
+            ThreadPinnedExecutorGuard& operator=(const ThreadPinnedExecutorGuard&) = delete;
 
         private:
-            /// TLS context that was active before the guard was created.
-            ThreadContext m_previousContext;
+            IThreadPinnedExecutor* m_previousThreadPinnedExecutor;
         };
 
     private:
-        /// Per-OS-thread context; the guard restores its previous value.
-        inline static thread_local ThreadContext currentThreadContext = {};
+        inline static thread_local IThreadPinnedExecutor* currentThreadPinnedExecutor{nullptr};
     };
 
-}
+    // =========================================================================
+    // ИНТЕРФЕЙС ЭКЗЕКЬЮТОРА, ПРИВЯЗАННОГО К ПОТОКУ ОС (IThreadPinnedExecutor)
+    // =========================================================================
 
-#endif //SHUTTLEENGINE_IEXECUTER_HPP
+    class IThreadPinnedExecutor : public IExecutor {
+    public:
+        ~IThreadPinnedExecutor() override = default;
+
+        // Конструирует конкретный наследник IJoinToken прямо в стековом буфере storage (placement new).
+        [[nodiscard]] virtual bool createJoinToken(ScopedJoinToken& storage) noexcept = 0;
+
+    protected:
+        // Вспомогательный шаблон для наследников: проверяет размер/выравнивание на этапе компиляции
+        template <typename TokenT, typename... Args>
+        [[nodiscard]] static TokenT* emplaceToken(JoinTokenStorage& storage, Args&&... args) noexcept {
+            static_assert(std::is_base_of_v<IJoinToken, TokenT>, "TokenT must derive from IJoinToken");
+            static_assert(sizeof(TokenT) <= kMaxJoinTokenSize, "TokenT exceeds kMaxJoinTokenSize");
+            static_assert(alignof(TokenT) <= kMaxJoinTokenAlign, "TokenT exceeds kMaxJoinTokenAlign");
+            return ::new (static_cast<void*>(storage.buffer)) TokenT(std::forward<Args>(args)...);
+        }
+    };
+
+} // namespace shuttle::async
+
+#endif // SHUTTLEENGINE_IEXECUTOR_HPP

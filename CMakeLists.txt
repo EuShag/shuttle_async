@@ -5,7 +5,7 @@ project(shuttle_async)
 set(CMAKE_CXX_STANDARD 23)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
-option(ASYNC_BUILD_TESTS "Build async module tests" OFF)
+option(ASYNC_BUILD_TESTS "Build shuttle_async tests" ON)
 set(PLANTUML_EXECUTABLE "" CACHE FILEPATH "PlantUML command-line executable")
 set(PLANTUML_JAR "" CACHE FILEPATH "Path to plantuml.jar")
 
@@ -23,6 +23,7 @@ endif()
 # ==============================================================================
 # EXTERNAL DEPENDENCIES
 # ==============================================================================
+set(MI_BUILD_TESTS OFF CACHE BOOL "" FORCE)
 add_subdirectory(external/mimalloc)
 
 if(MINGW)
@@ -33,77 +34,26 @@ endif()
 # CORE LIBRARY TARGET
 # ==============================================================================
 add_library(async STATIC
-        src/awaiters.cpp
-        src/coro_scope.cpp
         src/mi_allocator.cpp
         src/one_thread_executor.cpp
-        src/thread_pool_executor/thread_pool_dispatcher_task.cpp
         src/thread_pool_executor/thread_pool_executor.cpp
-        include/async/async_io.hpp
-        include/async/platform/threadpool_win32/async_file.hpp
-        include/async/async_runtime.hpp
-        include/async/async_timer.hpp
-        include/async/async_event.hpp
-        include/async/platform/threadpool_win32/async_runtime.hpp
-        include/async/platform/threadpool_win32/async_event.hpp
-        include/async/platform/threadpool_win32/async_timer.hpp
-        include/async/i_cancellable.hpp
-        src/platform/threadpool_win32/async_file.cpp
-        src/platform/threadpool_win32/async_timer.cpp
-        src/platform/threadpool_win32/async_runtime.cpp
-        src/platform/threadpool_win32/async_event.cpp
-        include/async/platform/threadpool_win32/utils.hpp
-        include/async/runtime_result_code.hpp
-        src/platform/threadpool_win32/utils.cpp
-        src/platform/threadpool_win32/async_io_token.cpp
         include/async/intrusive_ptr.hpp
+        include/async/task_state.hpp
+        include/async/task.hpp
+        include/async/coroutine_scope.hpp
+        src/coroutine_scope.cpp
+        src/task_control_block_base.cpp
+        include/async/blocking_context.hpp
 )
 
+if(WIN32)
+    target_sources(async PRIVATE
+            src/platform/win32/async_runtime.cpp
+            src/platform/win32/iocp_dispatcher.cpp
+    )
+endif()
+
 add_library(async::async ALIAS async)
-
-# ==============================================================================
-# TEST SUITE TARGETS
-# ==============================================================================
-if(ASYNC_BUILD_TESTS)
-    set(ASYNC_SMOKE_TARGET async_smoke_test)
-else()
-    set(ASYNC_SMOKE_TARGET test)
-endif()
-add_executable(${ASYNC_SMOKE_TARGET} tests/test.cpp)
-
-add_executable(thread_pool_stress_test tests/thread_pool_stress_test.cpp)
-target_link_libraries(thread_pool_stress_test PRIVATE async::async)
-
-add_executable(thread_pool_completion_test tests/thread_pool_completion_test.cpp)
-target_link_libraries(thread_pool_completion_test PRIVATE async::async)
-
-add_executable(thread_pool_work_stealing_test tests/thread_pool_work_stealing_test.cpp)
-target_link_libraries(thread_pool_work_stealing_test PRIVATE async::async)
-
-add_executable(thread_pool_scheduling_overhead_test tests/thread_pool_scheduling_overhead_test.cpp)
-target_link_libraries(thread_pool_scheduling_overhead_test PRIVATE async::async)
-
-add_executable(thread_pool_wakeup_stress_test tests/thread_pool_wakeup_stress_test.cpp)
-target_link_libraries(thread_pool_wakeup_stress_test PRIVATE async::async)
-
-add_executable(async_shared_state_test tests/async_shared_state_test.cpp)
-target_link_libraries(async_shared_state_test PRIVATE async::async)
-
-add_executable(async_shared_state_stress_test tests/async_shared_state_stress_test.cpp)
-target_link_libraries(async_shared_state_stress_test PRIVATE async::async)
-
-# ==============================================================================
-# EXAMPLES TARGETS
-# ==============================================================================
-option(ASYNC_BUILD_EXAMPLES "Build shuttle_async usage examples" ON)
-
-if(ASYNC_BUILD_EXAMPLES)
-    add_executable(async_thread_pool_example examples/thread_pool_tasks.cpp)
-    target_link_libraries(async_thread_pool_example PRIVATE async::async)
-
-    add_executable(async_shared_state_example examples/shared_state_custom_allocator.cpp)
-    target_link_libraries(async_shared_state_example PRIVATE async::async)
-endif()
 
 # ==============================================================================
 # COMPILER CONFIGURATIONS & INCLUDES
@@ -127,14 +77,37 @@ target_include_directories(async
         ${PROJECT_SOURCE_DIR}/external/mimalloc/include
 )
 
-target_include_directories(${ASYNC_SMOKE_TARGET}
-        PRIVATE
-        ${CMAKE_CURRENT_SOURCE_DIR}/include
-        ${PROJECT_SOURCE_DIR}/external/concurrentqueue
-)
-
-target_link_libraries(${ASYNC_SMOKE_TARGET} PRIVATE async::async)
 target_link_libraries(async PUBLIC mimalloc-static)
+
+# ==============================================================================
+# TESTS
+# ==============================================================================
+if(ASYNC_BUILD_TESTS)
+    set(INSTALL_GTEST OFF CACHE BOOL "" FORCE)
+    set(BUILD_GMOCK OFF CACHE BOOL "" FORCE)
+    add_subdirectory(external/googletest)
+
+    enable_testing()
+    add_executable(async_tests
+                tests/coroutine_frame_stack_test.cpp
+            tests/run_blocking_test.cpp
+            tests/state_word_test.cpp
+                tests/task_lifecycle_test.cpp
+                tests/task_ownership_test.cpp
+                tests/one_thread_executor_test.cpp
+            tests/io_task_test.cpp
+            tests/wait_node_test.cpp
+    )
+    if(WIN32)
+        target_sources(async_tests PRIVATE
+                tests/iocp_dispatcher_test.cpp
+        )
+    endif()
+    target_link_libraries(async_tests PRIVATE async::async GTest::gtest_main)
+
+    include(GoogleTest)
+    gtest_discover_tests(async_tests)
+endif()
 
 # ==============================================================================
 # PLANTUML DIAGRAMS BUILD CONFIGURATION (Outputs directly to docs/uml)
@@ -208,30 +181,4 @@ if(DOXYGEN_FOUND)
     endif()
 else()
     message(STATUS "Doxygen executable not found. Documentation targets will not be available.")
-endif()
-
-
-if(ASYNC_BUILD_TESTS)
-    enable_testing()
-
-    add_test(NAME thread_pool_stress COMMAND thread_pool_stress_test)
-    set_tests_properties(thread_pool_stress PROPERTIES TIMEOUT 900)
-
-    add_test(NAME thread_pool_completion COMMAND thread_pool_completion_test)
-    set_tests_properties(thread_pool_completion PROPERTIES TIMEOUT 30)
-
-    add_test(NAME thread_pool_work_stealing COMMAND thread_pool_work_stealing_test)
-    set_tests_properties(thread_pool_work_stealing PROPERTIES TIMEOUT 300)
-
-    add_test(NAME thread_pool_scheduling_overhead COMMAND thread_pool_scheduling_overhead_test)
-    set_tests_properties(thread_pool_scheduling_overhead PROPERTIES TIMEOUT 300)
-
-    add_test(NAME thread_pool_wakeup_stress COMMAND thread_pool_wakeup_stress_test)
-    set_tests_properties(thread_pool_wakeup_stress PROPERTIES TIMEOUT 30)
-
-    add_test(NAME async_shared_state COMMAND async_shared_state_test)
-    set_tests_properties(async_shared_state PROPERTIES TIMEOUT 10)
-
-    add_test(NAME async_shared_state_stress COMMAND async_shared_state_stress_test)
-    set_tests_properties(async_shared_state_stress PROPERTIES TIMEOUT 120)
 endif()

@@ -1,0 +1,35 @@
+@startuml
+skinparam backgroundColor white
+skinparam ConditionEndBorderColor #333333
+
+title Метод SWITCH_CANCELLABLE
+
+start
+:Запуск CAS-цикла;
+repeat
+    :Читаем текущее атомарное состояние;
+    if (Состояние == STATE_CANCELLED?) then (Да)
+        :Игнорируем операцию;
+        stop
+    endif
+
+    if (LOCK_MASK не установлен?) then (Да)
+        :Формируем новое значение:\nнакатываем LOCK_MASK\n(вход в критическую секцию);
+    else (Нет / LOCK_MASK установлен)
+        if (Установлен CANCELLATION_MASK?) then (Да)
+            :Формируем новое значение:\n- Снимаем LOCK_MASK\n- Сбрасываем CANCELLATION_MASK\n- Меняем состояние на STATE_CANCELLED;
+        else (Нет)
+            :Формируем новое значение:\n- Снимаем LOCK_MASK\n(состояние выполнения не меняется);
+        endif
+    endif
+
+    :Инкрементируем EPOCH;
+    :Выполняем state.compare_exchange_weak();
+backward:CAS упал (Race Condition);
+repeat while (Успех CAS?) is (Нет)
+
+if (Состояние перешло в STATE_CANCELLED?) then (Да)
+    :Бросаем OperationCancelledException / Выходим; <<#FCE8E6>>
+endif
+stop
+@enduml

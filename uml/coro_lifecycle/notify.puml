@@ -1,0 +1,25 @@
+@startuml
+skinparam backgroundColor white
+
+title Метод NOTIFY
+
+start
+:Запуск CAS-цикла;
+repeat
+    :Читаем текущее атомарное состояние;
+
+    if (Состояние == STATE_CANCELLED?) then (Да)
+        :Вызываем notify_all() у нашего\nусловного события (Completion Event);
+        :Выходим из функции;
+        stop
+    endif
+
+    :Формируем новое значение:\nПереводим в STATE_VALUE_SET;
+    :Инкрементируем EPOCH;
+    if (state.compare_exchange_weak()) then (Успех)
+        :Вызываем notify_all() у нашего\nусловного события (Completion Event);
+        stop
+    endif
+backward:CAS упал;
+repeat while (Цикл CAS) is (Повторить)
+@enduml

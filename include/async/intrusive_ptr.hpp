@@ -1,149 +1,230 @@
-//
-// Created by Shagu on 30.10.2026.
-//
+#pragma once
 
-#ifndef SHUTTLE_ASYNC_INTRUSIVE_PTR_HPP
-#define SHUTTLE_ASYNC_INTRUSIVE_PTR_HPP
 #include <atomic>
+#include <cassert>
+#include <concepts>
+#include <cstdint>
+#include <optional>
+#include <utility>
 
 namespace shuttle::async {
-    template<typename T>
-    class IntrusivePtr {
+
+    template <typename T>
+    class IntrusivePtr;
+
+    template <typename T>
+    class IntrusiveStrongRef;
+
+    class IntrusiveRefCounted {
+        static constexpr std::uint32_t DELETED_BIT = std::uint32_t{1} << 31;
+        static constexpr std::uint32_t COUNTER_MASK = ~DELETED_BIT;
+
     public:
-        // Конструктор захватывает владение сырым указателем
-        explicit IntrusivePtr(T* ptr) : m_ptr(ptr) {}
+        IntrusiveRefCounted() noexcept = default;
+        IntrusiveRefCounted(IntrusiveRefCounted const&) = delete;
+        IntrusiveRefCounted& operator=(IntrusiveRefCounted const&) = delete;
 
-        // Деструктор Владельца. Когда IntrusivePtr умирает, он запускает markDeletion
-        ~IntrusivePtr() {
-            if (m_ptr) {
-                markDeletion();
-            }
-        }
+    protected:
+        virtual ~IntrusiveRefCounted() = default;
 
-        // Запрещаем копирование Владельца (он уникален, как std::unique_ptr)
-        IntrusivePtr(const IntrusivePtr&) = delete;
-        IntrusivePtr& operator=(const IntrusivePtr&) = delete;
-
-        // Разрешаем перемещение владения
-        IntrusivePtr(IntrusivePtr&& other) noexcept
-            : m_ptr(std::exchange(other.m_ptr, nullptr)),
-              m_refCount(other.m_refCount.load(std::memory_order_relaxed)) {}
-
-        IntrusivePtr& operator=(IntrusivePtr&& other) noexcept {
-            if (this == &other) return *this;
-            if (m_ptr) markDeletion(); // Сначала уничтожаем свой старый ресурс
-            m_ptr = std::exchange(other.m_ptr, nullptr);
-            m_refCount.store(other.m_refCount.load(std::memory_order_relaxed), std::memory_order_relaxed);
-            return *this;
-        }
-
-        // --- БЕЗОПАСНЫЙ ИНТЕРФЕЙС ВЗАИМОДЕЙСТВИЯ ---
-        T* get() noexcept { return m_ptr; }
-        const T* get() const noexcept { return m_ptr; }
-        T& operator*() { return *m_ptr; }
-        T* operator->() { return m_ptr; }
-        explicit operator bool() const noexcept { return m_ptr != nullptr; }
-
-        // =========================================================================
-        // ВЛОЖЕННЫЙ КЛАСС: СИЛЬНАЯ ССЫЛКА ДЛЯ АСИНХРОННЫХ ЗАДАЧ (I/O)
-        // =========================================================================
-        class StrongRef {
-        public:
-            explicit StrongRef(IntrusivePtr* master) : m_master{master} {}
-
-            ~StrongRef() {
-                if (m_master) {
-                    m_master->release(m_win32Instance);
-                }
-            }
-
-            // Перед смертью ссылки в коллбэке Win32 прокидываем instance для Disassociate
-            void setCallbackInstance(void* instance) noexcept {
-                m_win32Instance = instance;
-            }
-
-            StrongRef(const StrongRef&) = delete;
-            StrongRef& operator=(const StrongRef&) = delete;
-
-            StrongRef(StrongRef&& other) noexcept
-                : m_master{std::exchange(other.m_master, nullptr)},
-                  m_win32Instance{std::exchange(other.m_win32Instance, nullptr)} {}
-
-            StrongRef& operator=(StrongRef&& other) noexcept {
-                if (this == &other) return *this;
-                if (m_master) m_master->release(m_win32Instance);
-                m_master = std::exchange(other.m_master, nullptr);
-                m_win32Instance = std::exchange(other.m_win32Instance, nullptr);
-                return *this;
-            }
-
-            [[nodiscard]] T& get() const noexcept { return *m_master->get(); }
-            T* operator->() const noexcept { return m_master->get(); }
-            T& operator*() const noexcept { return *m_master->get(); }
-
-        private:
-            IntrusivePtr* m_master;
-            void* m_win32Instance = nullptr;
-        };
-        // =========================================================================
-
-        // Фабрика сильных ссылок для пула потоков
-        std::optional<StrongRef> tryGetStrongRef() {
-            if (!tryAcquire()) return std::nullopt;
-            return StrongRef{this};
+        /// Override to destroy the object and return its storage to a pool.
+        virtual void destroySelf() noexcept {
+            delete this;
         }
 
     private:
-        static constexpr uint32_t DELETED_BIT = 1 << 31;
-        static constexpr uint32_t COUNTER_MASK = ~DELETED_BIT;
-
-        std::atomic<uint32_t> m_refCount{0};
-        T* m_ptr{nullptr};
-
-        bool tryAcquire() {
-            auto current = m_refCount.load(std::memory_order_relaxed);
-            while (true) {
-                if (current & DELETED_BIT) {
+        [[nodiscard]] bool tryAcquireStrongRef() noexcept {
+            std::uint32_t current = m_refCount.load(std::memory_order_relaxed);
+            while ((current & DELETED_BIT) == 0) {
+                if ((current & COUNTER_MASK) == COUNTER_MASK) {
                     return false;
                 }
-                if (m_refCount.compare_exchange_weak(current, current + 1,
-                                                     std::memory_order_acq_rel,
-                                                     std::memory_order_relaxed)) {
+                if (m_refCount.compare_exchange_weak(
+                        current,
+                        current + 1,
+                        std::memory_order_acq_rel,
+                        std::memory_order_relaxed)) {
                     return true;
                 }
             }
+            return false;
         }
 
-        void release(void* win32_callback_instance = nullptr) {
-            if (win32_callback_instance) {
-                // Идеальное место для вызова Win32 API перед физическим декрементом!
-                // DisassociateCurrentThreadFromCallback(static_cast<PTP_CALLBACK_INSTANCE>(win32_callback_instance));
+        [[nodiscard]] bool tryCloneStrongRef() noexcept {
+            std::uint32_t current = m_refCount.load(std::memory_order_relaxed);
+            while ((current & COUNTER_MASK) != 0) {
+                if ((current & COUNTER_MASK) == COUNTER_MASK) {
+                    return false;
+                }
+                if (m_refCount.compare_exchange_weak(
+                        current,
+                        current + 1,
+                        std::memory_order_acq_rel,
+                        std::memory_order_relaxed)) {
+                    return true;
+                }
             }
+            return false;
+        }
 
-            auto prevValue = m_refCount.fetch_sub(1, std::memory_order_acq_rel);
-
-            // Если владелец уже уничтожен (DELETED_BIT взведен) и мы были последней живой задачей
-            if ((prevValue & DELETED_BIT) && (prevValue & COUNTER_MASK) == 1) {
-                delete m_ptr;
-                m_ptr = nullptr;
-                // delete this; НЕЛЬЗЯ вызывать, так как класс IntrusivePtr может лежать на стеке!
+        void releaseStrongRef() noexcept {
+            std::uint32_t const previous =
+                m_refCount.fetch_sub(1, std::memory_order_acq_rel);
+            assert((previous & COUNTER_MASK) != 0);
+            if ((previous & DELETED_BIT) != 0
+                && (previous & COUNTER_MASK) == 1) {
+                destroySelf();
             }
         }
 
-        void markDeletion() {
-            auto prevValue = m_refCount.fetch_or(DELETED_BIT, std::memory_order_acq_rel);
-
-            // Если активных асинхронных задач (ссылок) на момент уничтожения владельца нет,
-            // мы можем мгновенно удалить целевой объект.
-            if ((prevValue & COUNTER_MASK) == 0) {
-                delete m_ptr;
-                m_ptr = nullptr;
+        void releaseOwner() noexcept {
+            std::uint32_t const previous =
+                m_refCount.fetch_or(DELETED_BIT, std::memory_order_acq_rel);
+            assert((previous & DELETED_BIT) == 0);
+            if ((previous & COUNTER_MASK) == 0) {
+                destroySelf();
             }
         }
+
+        template <typename>
+        friend class IntrusivePtr;
+        template <typename>
+        friend class IntrusiveStrongRef;
+
+        std::atomic<std::uint32_t> m_refCount{0};
     };
 
-    template<typename T>
-    using IntrusiveStrongRef = IntrusivePtr<T>::StrongRef;
-}
+    template <typename T>
+    class IntrusiveStrongRef {
+    public:
+        IntrusiveStrongRef() noexcept = default;
 
-#endif //SHUTTLE_ASYNC_INTRUSIVE_PTR_HPP
+        ~IntrusiveStrongRef() noexcept {
+            reset();
+        }
+
+        IntrusiveStrongRef(IntrusiveStrongRef const&) = delete;
+        IntrusiveStrongRef& operator=(IntrusiveStrongRef const&) = delete;
+
+        IntrusiveStrongRef(IntrusiveStrongRef&& other) noexcept
+            : m_object{std::exchange(other.m_object, nullptr)} {}
+
+        template <typename U>
+            requires std::derived_from<U, T>
+        IntrusiveStrongRef(IntrusiveStrongRef<U>&& other) noexcept
+            : m_object{std::exchange(other.m_object, nullptr)} {}
+
+        IntrusiveStrongRef& operator=(IntrusiveStrongRef&& other) noexcept {
+            if (this != &other) {
+                reset();
+                m_object = std::exchange(other.m_object, nullptr);
+            }
+            return *this;
+        }
+
+        void reset() noexcept {
+            if (auto* object = std::exchange(m_object, nullptr)) {
+                object->releaseStrongRef();
+            }
+        }
+
+        [[nodiscard]] T* get() const noexcept { return m_object; }
+        [[nodiscard]] T& operator*() const noexcept { return *m_object; }
+        [[nodiscard]] T* operator->() const noexcept { return m_object; }
+        [[nodiscard]] explicit operator bool() const noexcept {
+            return m_object != nullptr;
+        }
+
+        [[nodiscard]] std::optional<IntrusiveStrongRef<T>> tryClone() const noexcept {
+            if (m_object && m_object->tryCloneStrongRef()) {
+                return IntrusiveStrongRef<T>{m_object};
+            }
+            return std::nullopt;
+        }
+
+    private:
+        template <typename U>
+        friend class IntrusivePtr;
+        template <typename U>
+        friend class IntrusiveStrongRef;
+
+        explicit IntrusiveStrongRef(T* object) noexcept
+            : m_object{object} {}
+
+        T* m_object{nullptr};
+    };
+
+    template <typename T>
+    class IntrusivePtr {
+    public:
+        IntrusivePtr() noexcept = default;
+
+        template <typename U = T, typename... Args>
+            requires std::derived_from<U, T>
+                && std::derived_from<U, IntrusiveRefCounted>
+        [[nodiscard]] static IntrusivePtr make(Args&&... args) {
+            return IntrusivePtr{new U(std::forward<Args>(args)...)};
+        }
+
+        /// Takes unique owner responsibility for an object with no existing owner.
+        /// The object must remain alive and unowned until this call.
+        [[nodiscard]] static IntrusivePtr adopt(T* object) noexcept {
+            return IntrusivePtr{object};
+        }
+
+        ~IntrusivePtr() noexcept {
+            reset();
+        }
+
+        IntrusivePtr(IntrusivePtr const&) = delete;
+        IntrusivePtr& operator=(IntrusivePtr const&) = delete;
+
+        IntrusivePtr(IntrusivePtr&& other) noexcept
+            : m_object{std::exchange(other.m_object, nullptr)} {}
+
+        template <typename U>
+            requires std::derived_from<U, T>
+        IntrusivePtr(IntrusivePtr<U>&& other) noexcept
+            : m_object{std::exchange(other.m_object, nullptr)} {}
+
+        IntrusivePtr& operator=(IntrusivePtr&& other) noexcept {
+            if (this != &other) {
+                reset();
+                m_object = std::exchange(other.m_object, nullptr);
+            }
+            return *this;
+        }
+
+        void reset() noexcept {
+            if (auto* object = std::exchange(m_object, nullptr)) {
+                object->releaseOwner();
+            }
+        }
+
+        [[nodiscard]] std::optional<IntrusiveStrongRef<T>>
+        tryGetStrongRef() noexcept {
+            if (m_object && m_object->tryAcquireStrongRef()) {
+                return IntrusiveStrongRef<T>{m_object};
+            }
+            return std::nullopt;
+        }
+
+        [[nodiscard]] T* get() noexcept { return m_object; }
+        [[nodiscard]] T const* get() const noexcept { return m_object; }
+        [[nodiscard]] T& operator*() const noexcept { return *m_object; }
+        [[nodiscard]] T* operator->() const noexcept { return m_object; }
+        [[nodiscard]] explicit operator bool() const noexcept {
+            return m_object != nullptr;
+        }
+
+    private:
+        template <typename>
+        friend class IntrusivePtr;
+
+        explicit IntrusivePtr(T* object) noexcept
+            : m_object{object} {}
+
+        T* m_object{nullptr};
+    };
+
+} // namespace shuttle::async
