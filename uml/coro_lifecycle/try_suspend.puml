@@ -1,0 +1,33 @@
+@startuml
+skinparam backgroundColor white
+
+title Метод TRY_SUSPEND
+
+start
+:Запуск CAS-цикла;
+repeat
+    :Читаем текущее атомарное состояние;
+
+    if (Состояние == STATE_CANCELLED?) then (Да)
+        :Возвращаем false; <<#LightPink>>
+        stop
+    endif
+
+    if (Состояние == STATE_READY?) then (Да)
+        :Формируем новое значение:\nПереводим в STATE_SUSPEND;
+        :Инкрементируем EPOCH;
+        if (state.compare_exchange_weak()) then (Успех)
+            :Возвращаем true; <<#LightGreen>>
+            stop
+        endif
+    else if (Состояние == STATE_SIGNALED?) then (Да)
+        :Формируем новое значение:\nПереводим в STATE_READY;
+        :Инкрементируем EPOCH;
+        if (state.compare_exchange_weak()) then (Успех)
+            :Возвращаем false; <<#LightPink>>
+            stop
+        endif
+    endif
+backward:CAS упал;
+repeat while (Цикл CAS) is (Повторить)
+@enduml

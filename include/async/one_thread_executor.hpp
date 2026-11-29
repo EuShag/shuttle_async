@@ -3,7 +3,6 @@
 #include <async/thread_pool_executor/notifier.hpp>
 #include <async/i_executor.hpp>
 #include <async/mi_allocator.hpp>
-#include <async/thread_pool_executor/thread_pool_dispatcher_task.hpp>
 
 #include <concurrentqueue.h>
 
@@ -24,7 +23,7 @@ namespace shuttle::async {
      * that may use it. Destroying the executor on its own worker thread is
      * forbidden: the implementation calls `terminate`.
      */
-    class OneThreadExecutor final : public IExecutor {
+    class OneThreadExecutor final : public IThreadPinnedExecutor {
     public:
         /// Creates an executor without starting it; call start() to run it.
         OneThreadExecutor() noexcept = default;
@@ -55,7 +54,8 @@ namespace shuttle::async {
          * @param coroutine Valid frame handle whose lifetime remains the caller's responsibility.
          * @return Error for an empty handle, an unready/stopped executor, or a queue rejection.
          */
-        [[nodiscard]] Status execute(std::coroutine_handle<> coroutine) override;
+        [[nodiscard]] Status execute(
+            std::coroutine_handle<> coroutine) noexcept override;
 
     private:
         static constexpr uint64_t STOPPING_BIT = uint64_t{1} << 63;
@@ -65,13 +65,32 @@ namespace shuttle::async {
         static constexpr int START_READY = 2;
         static constexpr int START_FAILED = 3;
 
-        /// Single-worker loop; finishes the dispatcher when stopping with an empty queue.
+        /// Single-worker loop; finishes when stopping with an empty queue.
         void workerLoop() noexcept;
-        /// Coroutine dispatcher that dequeues tasks and waits for notifications.
-        DispatcherTask runDispatcher();
+        /// Dequeues and resumes work until the stop predicate is satisfied.
+        template<typename StopPred>
+        void runWorkerLoop(StopPred&& shouldStop);
+
+    public:
+        [[nodiscard]] bool createJoinToken(ScopedJoinToken &storage) noexcept override;
+
+    private:
+        class OneThreadJoinToken final : public IJoinToken {
+        public:
+            explicit OneThreadJoinToken(OneThreadExecutor& exec) noexcept
+                : m_exec{exec} {}
+
+            void wait() noexcept override;
+
+            void wake() noexcept override;
+
+        private:
+            OneThreadExecutor& m_exec;          // 8 байт
+            std::atomic_bool m_woken{false};    // 1 байт (+ паддинг = 16 байт <= 32 байт)
+        };
 
         /// Queue of submitted coroutine handles; frames remain owned by submitters.
-        moodycamel::ConcurrentQueue<std::coroutine_handle<>> m_queue;
+        moodycamel::ConcurrentQueue<detail::CoroutineWorkItem> m_queue;
         /// Consumer token created and used only by the worker thread.
         std::optional<moodycamel::ConsumerToken> m_queueConsumerToken;
         /// Number of enqueued tasks not yet dequeued.

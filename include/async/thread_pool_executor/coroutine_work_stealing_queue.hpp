@@ -5,6 +5,8 @@
 #include <cstdint>
 #include <new> // Для корректного hardware_destructive_interference_size
 
+#include <async/detail/coroutine_frame_stack.hpp>
+
 namespace shuttle::async {
     /**
      * @brief Bounded Chase–Lev deque for coroutine handles.
@@ -27,7 +29,8 @@ namespace shuttle::async {
         alignas(64) std::atomic<int64_t> _bottom {0};
 
         // Буфер выравниваем отдельно
-        alignas(64) std::atomic<std::coroutine_handle<>> m_buffer[BufferSize];
+        alignas(64) std::atomic<std::coroutine_handle<>> m_handles[BufferSize];
+        alignas(64) std::atomic<detail::CoroutineFrameStack*> m_stacks[BufferSize];
 
     public:
         /// Creates an empty deque with fixed capacity.
@@ -66,7 +69,7 @@ namespace shuttle::async {
          * @param handle Coroutine handle; ownership of the frame is not transferred.
          * @return false if the queue is full; otherwise, true.
          */
-        bool try_push(std::coroutine_handle<> handle) noexcept {
+        bool try_push(detail::CoroutineWorkItem item) noexcept {
             const int64_t bottom = _bottom.load(std::memory_order_relaxed);
             // Тор читается с relaxed, так как его актуальность критична только при переполнении,
             // но для строгости алгоритма Чейза-Лева здесь лучше использовать acquire.
@@ -76,7 +79,9 @@ namespace shuttle::async {
                 return false; // Очередь переполнена
             }
 
-            m_buffer[bottom & BufferMask].store(handle, std::memory_order_relaxed);
+            const size_t index = static_cast<size_t>(bottom) & BufferMask;
+            m_stacks[index].store(item.stack, std::memory_order_relaxed);
+            m_handles[index].store(item.coroutine, std::memory_order_relaxed);
 
             // release гарантирует, что запись хэндла в буфер завершится ДО того, как обновится _bottom
             _bottom.store(bottom + 1, std::memory_order_release);
@@ -88,7 +93,7 @@ namespace shuttle::async {
          * @return Task handle, or an empty handle if the queue is empty or a thief
          *         has already taken the item.
          */
-        std::coroutine_handle<> pop() noexcept {
+        detail::CoroutineWorkItem pop() noexcept {
             int64_t bottom = _bottom.load(std::memory_order_relaxed) - 1;
             _bottom.store(bottom, std::memory_order_relaxed);
 
@@ -98,7 +103,10 @@ namespace shuttle::async {
             int64_t top = _top.load(std::memory_order_relaxed);
 
             if (top <= bottom) {
-                auto handle = m_buffer[bottom & BufferMask].load(std::memory_order_relaxed);
+                const size_t index = static_cast<size_t>(bottom) & BufferMask;
+                detail::CoroutineWorkItem item{
+                    m_handles[index].load(std::memory_order_relaxed),
+                    m_stacks[index].load(std::memory_order_relaxed)};
                 if (top == bottom) {
                     // Последняя задача в очереди: конкурируем за нее с ворами через CAS
                     if (!_top.compare_exchange_strong(
@@ -106,11 +114,11 @@ namespace shuttle::async {
                         std::memory_order_seq_cst,
                         std::memory_order_relaxed
                     )) {
-                        handle = {}; // Вор оказался быстрее
+                        item = {}; // Вор оказался быстрее
                     }
                     _bottom.store(bottom + 1, std::memory_order_relaxed);
                 }
-                return handle;
+                return item;
             }
 
             _bottom.store(bottom + 1, std::memory_order_relaxed);
@@ -122,14 +130,17 @@ namespace shuttle::async {
          * @return Task handle, or an empty handle if the queue is empty or a race occurs.
          * @note Thread safety: may be called by multiple competing thieves.
          */
-        std::coroutine_handle<> steal() noexcept {
+        detail::CoroutineWorkItem steal() noexcept {
             // КРИТИЧЕСКОЕ ИСПРАВЛЕНИЕ: Барьер seq_cst ДОЛЖЕН стоять перед чтением _top вором,
             // чтобы синхронизировать память с методом pop() хозяина.
             int64_t top = _top.load(std::memory_order_seq_cst);
             const int64_t bottom = _bottom.load(std::memory_order_acquire);
 
             if (top < bottom) {
-                auto handle = m_buffer[top & BufferMask].load(std::memory_order_relaxed);
+                const size_t index = static_cast<size_t>(top) & BufferMask;
+                detail::CoroutineWorkItem item{
+                    m_handles[index].load(std::memory_order_relaxed),
+                    m_stacks[index].load(std::memory_order_relaxed)};
 
                 // Пытаемся атомарно сдвинуть top
                 if (!_top.compare_exchange_strong(
@@ -139,7 +150,7 @@ namespace shuttle::async {
                 )) {
                     return {}; // Другой вор успел раньше
                 }
-                return handle;
+                return item;
             }
 
             return {};

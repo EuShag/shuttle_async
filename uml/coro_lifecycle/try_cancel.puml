@@ -1,0 +1,36 @@
+@startuml
+skinparam backgroundColor white
+
+title Метод TRY_CANCEL
+
+start
+:Запуск CAS-цикла;
+repeat
+    :Читаем текущее атомарное состояние;
+
+    if (Состояние == STATE_CANCELLED\nили STATE_VALUE_SET\nили STATE_TERMINATED?) then (Да)
+        :Ничего не делаем;
+        :Возвращаем false; <<#LightPink>>
+        stop
+    endif
+
+    :Запоминаем старое состояние (need_resume = (Состояние == STATE_SUSPEND));
+
+    if (LOCK_MASK установлен?) then (Да)
+        :Формируем новое значение:\nВзводим флаг CANCELLATION_MASK;
+    else (Нет / LOCK_MASK свободен)
+        :Формируем новое значение:\nПеревод состояния в STATE_CANCELLED;
+    endif
+
+    :Инкрементируем EPOCH;
+    :Выполняем state.compare_exchange_weak();
+backward:CAS упал;
+repeat while (Успех CAS?) is (Нет)
+
+if (need_resume?) then (Да)
+    :Возобновляем корутину в Executor\n(теперь она гарантированно увидит STATE_CANCELLED);
+endif
+
+:Возвращаем true; <<#LightGreen>>
+stop
+@enduml

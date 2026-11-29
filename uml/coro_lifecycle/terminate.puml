@@ -1,0 +1,27 @@
+@startuml
+skinparam backgroundColor white
+
+title Метод TERMINATE
+
+start
+:Запуск CAS-цикла;
+repeat
+    :Читаем текущее атомарное состояние;
+
+    if (Состояние == STATE_CANCELLED\nили Состояние == STATE_VALUE_SET?) then (Да)
+        :Формируем новое значение:\nПереводим в STATE_TERMINATED;
+        :Инкрементируем EPOCH;
+        if (state.compare_exchange_weak()) then (Успех)
+            :Уменьшаем счетчик ссылок\n(устанавливаем flag/counter);
+            if (Счетчик ссылок == 0?) then (Да)
+                :Вызываем деструктор управляющего блока\n(delete / destroy);
+            endif
+            stop
+        endif
+    else (Другое состояние)
+        :Ждем завершения работы\nили игнорируем;
+        stop
+    endif
+backward:CAS упал;
+repeat while (Цикл CAS) is (Повторить)
+@enduml

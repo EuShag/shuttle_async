@@ -5,8 +5,10 @@
 #ifndef SHUTTLE_ASYNC_RUNTIME_RESULT_CODE_HPP
 #define SHUTTLE_ASYNC_RUNTIME_RESULT_CODE_HPP
 
+#include <cinttypes>
+
 namespace shuttle::async {
-    enum class RuntimeResultCode : uint32_t {
+    enum class RuntimeResultCode : int64_t {
         success = 0,
 
         // --- Общие ошибки ---
@@ -29,12 +31,6 @@ namespace shuttle::async {
         io_incomplete,
         io_pending,
 
-        // --- Win32 Threadpool API ---
-        threadpool_quota_exceeded,
-        threadpool_submission_failed,
-        threadpool_closed,
-        callback_disabled,
-
         // --- Синхронизация и События (Events, Mutexes, Semaphores) ---
         event_already_signaled,
         wait_timeout,
@@ -45,7 +41,11 @@ namespace shuttle::async {
 
         // --- Системные Таймеры ---
         timer_invalid_period,
-        timer_already_expired
+        timer_already_expired,
+        operation_cancelled,
+
+        // --- AsyncRuntime ---
+        runtime_stopped
     };
 }
 

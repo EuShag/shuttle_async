@@ -15,7 +15,6 @@
 
 #include <async/i_executor.hpp>
 #include <async/mi_allocator.hpp>
-#include <async/thread_pool_executor/thread_pool_dispatcher_task.hpp>
 
 namespace shuttle::async {
 
@@ -35,11 +34,9 @@ namespace shuttle::async {
 
         /// Bounded local deque from which the worker takes its tasks.
         CoroutineWorkStealingQueue<> m_queue{};
-        /// Dispatcher coroutine handle for this worker.
-        std::coroutine_handle<> m_dispatcher{};
 
         /// Queue of service continuation tasks.
-        moodycamel::ConcurrentQueue<std::coroutine_handle<>> m_serviceQueue;
+        moodycamel::ConcurrentQueue<detail::CoroutineWorkItem> m_serviceQueue;
         /// Consumer token for the service queue, created on the worker.
         std::optional<moodycamel::ConsumerToken> m_serviceQueueConsumerToken;
         /// Consumer token for the shared incoming queue.
@@ -48,31 +45,35 @@ namespace shuttle::async {
         /// Approximate number of items in the service queue.
         alignas(64) std::atomic<uint64_t> m_serviceQueueSize{ 0 };
 
-        /// Executor addressed to a specific worker for pinned continuations.
-        class WorkerExecutor final : public IExecutor {
+        class WorkerExecutor final : public IThreadPinnedExecutor {
         public:
-            /// Creates an uninitialized executor; used as a context member.
             WorkerExecutor() = default;
-            /**
-             * @brief Binds the continuation executor to a worker and its pool.
-             * @param ctx Non-owning worker context.
-             * @param exec Non-owning pool; both objects must outlive the executor.
-             */
+
             explicit WorkerExecutor(WorkerContext* ctx, ThreadPoolExecutor* exec) noexcept
                 : workerContext{ctx}, threadPoolExecutor{exec} {}
 
-            /**
-             * @brief Enqueues a continuation on the service queue of a specific worker.
-             * @param coro Coroutine handle; ownership of the frame is not transferred.
-             * @return queue_enqueue_failed if the queue rejects the enqueue.
-             */
-            [[nodiscard]] Status execute(std::coroutine_handle<> coro) noexcept override;
+            [[nodiscard]] Status execute(
+                std::coroutine_handle<> coro) noexcept override;
+
+            [[nodiscard]] bool createJoinToken(ScopedJoinToken& storage) noexcept override;
+
         private:
-            /// Non-owning address of the worker context.
-            WorkerContext* workerContext{ nullptr };
-            /// Non-owning address of the pool that routes wakeups.
-            ThreadPoolExecutor* threadPoolExecutor{ nullptr };
-            /// Notifies the pool about a task enqueued in the service queue.
+            class WorkerJoinToken final : public IJoinToken {
+            public:
+                explicit WorkerJoinToken(WorkerExecutor& exec) noexcept
+                    : m_exec{exec} {}
+
+                void wait() noexcept override;
+
+                void wake() noexcept override;
+
+            private:
+                WorkerExecutor& m_exec;          // 8 байт
+                std::atomic_bool m_woken{false}; // 1 байт (итого 16 байт <= 32 байт)
+            };
+
+            WorkerContext* workerContext{nullptr};
+            ThreadPoolExecutor* threadPoolExecutor{nullptr};
             void wakeUpWorker() const noexcept;
         } m_continuation;
     };
@@ -94,15 +95,21 @@ namespace shuttle::async {
         using WorkerCrashCallback = std::move_only_function<void (size_t id, Error)>;
 
         /**
-         * @brief Creates a pool with a worker count based on hardware_concurrency().
+         * @brief Creates a pool with two fewer workers than hardware_concurrency().
+         * @details Uses at least one worker when hardware_concurrency() reports
+         *          two or fewer threads, including when it returns zero.
          * @param crushCallback Called if a dispatcher fails; a null callback
          *                     should not be used if dispatcher failure is possible.
          * @return Owning executor, or invalid_worker_count, allocation_failure,
-         *         or a worker-creation error (including hardware_concurrency == 0).
+         *         or a worker-creation error.
          */
         [[nodiscard]] static Result<MiUniquePtr<ThreadPoolExecutor>> create(
             WorkerCrashCallback&& crushCallback = nullptr) noexcept {
-            return create(std::thread::hardware_concurrency(), std::move(crushCallback));
+            const size_t hardwareThreads = std::thread::hardware_concurrency();
+            const size_t workerCount = hardwareThreads > 2
+                ? hardwareThreads - 2
+                : 1;
+            return create(workerCount, std::move(crushCallback));
         }
 
         /**
@@ -125,14 +132,16 @@ namespace shuttle::async {
          * @return Error for an empty handle, a stopped pool, or a queue rejection.
          * @note Thread safety: supports calls from outside the pool and from its workers.
          */
-        [[nodiscard]] Status execute(std::coroutine_handle<> coro) override;
+        [[nodiscard]] Status execute(
+            std::coroutine_handle<> coro) noexcept override;
 
         /**
          * @brief Explicitly submits a handle to the shared incoming queue.
          * @param handle Coroutine handle; ownership of the frame is not transferred.
          * @return queue_enqueue_failed if the queue rejects the task.
          */
-        [[nodiscard]] Status enqueueIncoming(std::coroutine_handle<> handle) noexcept;
+        [[nodiscard]] Status enqueueIncoming(
+            std::coroutine_handle<> handle) noexcept;
 
         /// Creates an uninitialized wrapper; use the create() factory.
         explicit ThreadPoolExecutor() = default;
@@ -152,7 +161,7 @@ namespace shuttle::async {
             size_t numWorkers,
             std::vector<std::jthread, MiAllocator<std::jthread>> && threads,
             std::vector<WorkerContext, MiAllocator<WorkerContext>> && workers,
-            moodycamel::ConcurrentQueue<std::coroutine_handle<>>&& incomingQueue,
+            moodycamel::ConcurrentQueue<detail::CoroutineWorkItem>&& incomingQueue,
             WorkerCrashCallback&& callback) noexcept :
         m_incomingQueue {std::move(incomingQueue)},
         m_threads{std::move(threads)},
@@ -174,11 +183,13 @@ namespace shuttle::async {
         /// Entry point for the owned worker-thread loop.
         void workerLoop(size_t id) noexcept;
 
-        /// Scheduling dispatcher coroutine for one worker.
-        DispatcherTask runDispatcher(WorkerContext *ctx);
+        detail::CoroutineWorkItem dequeueTask(WorkerContext *ctx);
+
+        template<class StopPred>
+        void runWorkerLoop(WorkerContext *ctx, StopPred &&shouldStop) noexcept;
 
         /// MPMC queue for external tasks and local-deque overflow.
-        moodycamel::ConcurrentQueue<std::coroutine_handle<>> m_incomingQueue;
+        moodycamel::ConcurrentQueue<detail::CoroutineWorkItem> m_incomingQueue;
         /// Approximate count of incoming items before dequeue.
         alignas(64) std::atomic<uint64_t> m_incomingCount{ 0 };
         /// Number of workers preparing to wait or already waiting for work.
@@ -201,6 +212,8 @@ namespace shuttle::async {
         size_t m_numWorkers{0};
         /// Dispatcher error callback moved into the executor.
         WorkerCrashCallback m_crashCallback{ nullptr };
+
+        friend class WorkerContext::WorkerExecutor;
     };
 }
 

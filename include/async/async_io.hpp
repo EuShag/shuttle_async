@@ -4,77 +4,87 @@
 
 #ifndef SHUTTLE_ASYNC_ASYNC_IO_HPP
 #define SHUTTLE_ASYNC_ASYNC_IO_HPP
-#include "async_shared_state.hpp"
+#include <cstddef>
+#include <expected>
+#include <utility>
+
 #include "intrusive_ptr.hpp"
-#include "i_cancellable.hpp"
+#include "io_task.hpp"
 #include "runtime_result_code.hpp"
 
 namespace shuttle::async {
 
-    using IoStatus = std::expected<size_t, RuntimeResultCode>;
-
-    class IAsyncIoToken;
     class IAsyncFileToken;
 
-    class AsyncIo final : public ICancellable {
+    class IAsyncFileToken : public IntrusiveRefCounted {
     public:
-        AsyncIo(AsyncFuture<IoStatus>&& future, IAsyncIoToken* token) : m_token{token}, m_ioFuture{std::move(future)} {}
-
-        void cancel() override;
-
-        AsyncFuture<IoStatus>::FutureAwaiter get(IExecutor* executor);
-        AsyncFuture<IoStatus>::FutureAwaiter get(){
-            return get(IExecutor::getThreadPinnedExecutor());
-        }
-
-    private:
-        IAsyncIoToken* m_token{};
-        AsyncFuture<IoStatus> m_ioFuture{};
-    };
-
-    class IAsyncFileToken {
-    public:
-        virtual std::expected<AsyncIo, RuntimeResultCode> read(void *buff, size_t size, size_t offset, IntrusiveStrongRef<IAsyncFileToken>&& ref) = 0;
-        virtual std::expected<AsyncIo, RuntimeResultCode> write(void const* buff, size_t size, size_t offset, IntrusiveStrongRef<IAsyncFileToken>&& ref) = 0;
+        /// Starts the operation immediately and returns a task for observing its result.
+        virtual std::expected<IoTask<std::size_t>, RuntimeResultCode> read(
+            void* buffer,
+            std::size_t size,
+            std::size_t offset,
+            IntrusiveStrongRef<IAsyncFileToken>&& ref) = 0;
+        /// Starts the operation immediately and returns a task for observing its result.
+        virtual std::expected<IoTask<std::size_t>, RuntimeResultCode> write(
+            void const* buffer,
+            std::size_t size,
+            std::size_t offset,
+            IntrusiveStrongRef<IAsyncFileToken>&& ref) = 0;
         virtual ~IAsyncFileToken() = default;
     };
 
-    // 1. Класс AsyncFile (Стековая RAII обертка) должен идти ПЕРВЫМ
     class AsyncFile {
     public:
-        // Конструктор забирает перемещенный guard, владеющий токеном
-        explicit AsyncFile(IntrusivePtr<IAsyncFileToken>&& owner) noexcept;
+        explicit AsyncFile(IntrusivePtr<IAsyncFileToken>&& owner) noexcept
+            : m_fileToken{std::move(owner)} {}
 
         AsyncFile(AsyncFile&&) noexcept = default;
 
         AsyncFile(const AsyncFile&) = delete;
         AsyncFile& operator=(const AsyncFile&) = delete;
 
-        ~AsyncFile() = default; // Автоматически вызовет деструктор m_guard
+        ~AsyncFile() = default;
 
-        std::expected<AsyncIo, RuntimeResultCode> read(void *buff, size_t size, size_t offset) {
-            auto ref = m_intrusiveFileTokenPtr.tryGetStrongRef();
-            if (!ref.has_value()) return std::unexpected{RuntimeResultCode::cannot_open_file};
+        /// Starts the read immediately; buffer memory must remain valid until
+        /// the task result is ready, including after a cancellation request.
+        /// offset is an absolute file offset;
+        /// co_await is only needed to consume its result.
+        std::expected<IoTask<std::size_t>, RuntimeResultCode> read(
+            void* buffer,
+            std::size_t size,
+            std::size_t offset) {
+            if (!m_fileToken) {
+                return std::unexpected{RuntimeResultCode::cannot_open_file};
+            }
+            auto ref = m_fileToken.tryGetStrongRef();
+            if (!ref) {
+                return std::unexpected{RuntimeResultCode::cannot_open_file};
+            }
 
-            return m_intrusiveFileTokenPtr->read(buff, size, offset, std::move(*ref));
+            return m_fileToken->read(buffer, size, offset, std::move(*ref));
         }
 
-        std::expected<AsyncIo, RuntimeResultCode> write(void const *buff, size_t size, size_t offset) {
-            auto ref = m_intrusiveFileTokenPtr.tryGetStrongRef();
-            if (!ref.has_value()) return std::unexpected{RuntimeResultCode::cannot_open_file};
+        /// Starts the write immediately; buffer memory must remain valid until
+        /// the task result is ready, including after a cancellation request.
+        /// offset is an absolute file offset;
+        /// co_await is only needed to consume its result.
+        std::expected<IoTask<std::size_t>, RuntimeResultCode> write(
+            void const* buffer,
+            std::size_t size,
+            std::size_t offset) {
+            if (!m_fileToken) {
+                return std::unexpected{RuntimeResultCode::cannot_open_file};
+            }
+            auto ref = m_fileToken.tryGetStrongRef();
+            if (!ref) {
+                return std::unexpected{RuntimeResultCode::cannot_open_file};
+            }
 
-            return m_intrusiveFileTokenPtr->write(buff, size, offset, std::move(*ref));
+            return m_fileToken->write(buffer, size, offset, std::move(*ref));
         }
-
 
     private:
-        IntrusivePtr<IAsyncFileToken> m_intrusiveFileTokenPtr;
-    };
-
-    class IAsyncIoToken {
-    public:
-        virtual ~IAsyncIoToken() = default;
-        virtual void cancel() = 0;
+        IntrusivePtr<IAsyncFileToken> m_fileToken;
     };
 }
 

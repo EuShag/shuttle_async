@@ -124,8 +124,8 @@ namespace shuttle::async {
 
     };
 
-    static void* allocateBytes(std::size_t bytes, std::size_t alignment);
-    static void deallocateBytes(void* ptr);
+    void* allocateBytes(std::size_t bytes, std::size_t alignment);
+    void deallocateBytes(void* ptr);
 
     /**
      * @brief Compares two MiAllocator instances of different types.
@@ -185,7 +185,7 @@ namespace shuttle::async {
             "Critical Error: Type T must be completely noexcept constructible with provided arguments!");
 
         // 1. Выделяем сырую память под один объект типа T через мималлок
-        T* memory = allocateBytes(sizeof(T), 64ULL);
+        T* memory = static_cast<T*>(allocateBytes(sizeof(T), 64ULL));
 
         // Предохранитель на случай тотальной нехватки RAM на хосте
         if (!memory) [[unlikely]] {

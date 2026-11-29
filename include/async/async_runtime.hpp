@@ -1,17 +1,144 @@
 /**
  * @file async_runtime.hpp
- * @brief Platform-agnostic file management types and bitmasks.
+ * @brief Platform-independent runtime interface and owning facade.
  */
 
 #ifndef SHUTTLE_ASYNC_I_ASYNC_RUNTIME_HPP
 #define SHUTTLE_ASYNC_I_ASYNC_RUNTIME_HPP
-#include <expected>
+#include <cstdint>
 #include <filesystem>
-#include "async_io.hpp"
-#include "i_cancellable.hpp"
-#include "runtime_result_code.hpp"
+#include <atomic>
+#include <chrono>
+#include <utility>
+
+#include <async/async_io.hpp>
+#include <async/error.hpp>
+#include <async/intrusive_ptr.hpp>
+#include <async/i_executor.hpp>
 
 namespace shuttle::async {
+
+    namespace win32 {
+        class IocpDispatcher;
+    }
+
+    class IAsyncRuntimeOperation : public IntrusiveRefCounted {
+    public:
+        enum class State : std::uint8_t {
+            created,
+            queued,
+            running,
+            pending,
+            completed,
+            failed,
+            cancelled
+        };
+
+        [[nodiscard]] State state() const noexcept {
+            return m_state.load(std::memory_order_acquire);
+        }
+
+        [[nodiscard]] Error error() const noexcept {
+            return m_error.load(std::memory_order_acquire);
+        }
+
+        [[nodiscard]] std::uint32_t nativeError() const noexcept {
+            return m_nativeError.load(std::memory_order_acquire);
+        }
+
+        virtual ~IAsyncRuntimeOperation() = default;
+
+    protected:
+        IAsyncRuntimeOperation() noexcept = default;
+
+        /// Executes one short command on the IOCP thread.
+        virtual void executeOnIocpThread(
+            IntrusiveStrongRef<IAsyncRuntimeOperation> const& self) noexcept = 0;
+
+        /// Handles an overlapped completion routed back by the IOCP dispatcher.
+        virtual void handleIocpCompletion(
+            std::uint32_t bytesTransferred,
+            std::uint32_t error,
+            void* overlapped) noexcept {
+            static_cast<void>(bytesTransferred);
+            static_cast<void>(error);
+            static_cast<void>(overlapped);
+        }
+
+        /// Cancels an outstanding overlapped request during dispatcher shutdown.
+        virtual void cancelPendingIo() noexcept {}
+
+        /// Handles a one-shot timer after its deadline on the IOCP thread.
+        virtual void handleTimer(bool runtimeStopping) noexcept {
+            static_cast<void>(runtimeStopping);
+        }
+        [[nodiscard]] virtual bool isTimerCancelled() const noexcept {
+            return false;
+        }
+
+        /// Marks an operation pending when it is waiting for an OS completion.
+        void markPending() noexcept {
+            State expected = State::running;
+            static_cast<void>(m_state.compare_exchange_strong(
+                expected, State::pending,
+                std::memory_order_release, std::memory_order_relaxed));
+        }
+
+        /// Completes an operation from its IOCP-thread completion path.
+        void markCompleted() noexcept {
+            m_state.store(State::completed, std::memory_order_release);
+        }
+
+        void markFailed(Error error, std::uint32_t nativeError = 0) noexcept {
+            m_error.store(error, std::memory_order_relaxed);
+            m_nativeError.store(nativeError, std::memory_order_relaxed);
+            m_state.store(State::failed, std::memory_order_release);
+        }
+
+        void markCancelled() noexcept {
+            m_state.store(State::cancelled, std::memory_order_release);
+        }
+
+    private:
+        friend class win32::IocpDispatcher;
+
+        [[nodiscard]] bool markQueued() noexcept {
+            State expected = State::created;
+            return m_state.compare_exchange_strong(
+                expected, State::queued,
+                std::memory_order_acq_rel, std::memory_order_acquire);
+        }
+
+        void dispatchOnIocpThread(
+            IntrusiveStrongRef<IAsyncRuntimeOperation> const& self) noexcept {
+            State expected = State::queued;
+            if (!m_state.compare_exchange_strong(
+                    expected, State::running,
+                    std::memory_order_acq_rel, std::memory_order_acquire)) {
+                return;
+            }
+
+            executeOnIocpThread(self);
+            expected = State::running;
+            static_cast<void>(m_state.compare_exchange_strong(
+                expected, State::completed,
+                std::memory_order_release, std::memory_order_relaxed));
+        }
+
+        void dispatchTimerOnIocpThread(bool runtimeStopping) noexcept {
+            handleTimer(runtimeStopping);
+        }
+
+        std::atomic<State> m_state{State::created};
+        std::atomic<Error> m_error{Error::no_error};
+        std::atomic<std::uint32_t> m_nativeError{0};
+    };
+
+    class IAsyncRuntimeTimer : public IntrusiveRefCounted {
+    public:
+        virtual void cancel() noexcept = 0;
+        virtual ~IAsyncRuntimeTimer() = default;
+    };
 
     /**
      * @enum FileAccessMode
@@ -62,7 +189,7 @@ namespace shuttle::async {
         delete_on_close = 1 << 3,  ///< The file is deleted immediately after all of its handles are closed.
 
         // --- I/O Optimization Flags ---
-        asynchronous    = 1 << 4,  ///< Enables asynchronous/overlapped I/O operations. Required for integration with Win32 ThreadPool (PTP_IO).
+        asynchronous    = 1 << 4,  ///< Enables asynchronous/overlapped I/O operations for the Win32 I/O completion port.
         sequential_scan = 1 << 5,  ///< Hints that access is intended to be sequential from beginning to end. Optimizes system read-ahead caching.
         random_access   = 1 << 6,  ///< Hints that access is intended to be random. Disables aggressive system read-ahead caching.
         write_through   = 1 << 7,  ///< Forces the system to write through any intermediate cache and go directly to the physical storage.
@@ -158,81 +285,187 @@ namespace shuttle::async {
     };
 
 
-    // Пока не смотри на возвращаемые значения
-    class IAsyncRuntime {
+    class IAsyncRuntime : public IntrusiveRefCounted {
     public:
-        virtual std::expected<AsyncFile, RuntimeResultCode> createFile(
+        using TimerCallback = void (*)(void*) noexcept;
+        enum class TimerShutdownPolicy : std::uint8_t {
+            cancel,
+            invoke_callback
+        };
+
+        /// Returns the runtime-owned background executor; valid until shutdown.
+        [[nodiscard]] virtual IExecutor* getThreadPoolExecutor() noexcept = 0;
+        /// Returns the host-owned main-thread executor; the host must outlive the runtime.
+        [[nodiscard]] virtual IExecutor* getMainExecutor() noexcept = 0;
+
+        /// Creates a nonsignaled manual-reset event. The caller owns the returned
+        /// object and must delete it. Returns nullptr if creation fails.
+        [[nodiscard]] virtual IEvent* getEvent() noexcept {
+            return nullptr;
+        }
+
+        /// Synchronously opens or creates a file and returns its asynchronous
+        /// wrapper. The call may block; file read/write calls start I/O immediately
+        /// and return IoTask objects whose results may be awaited.
+        [[nodiscard]] virtual std::expected<AsyncFile, RuntimeResultCode> createFile(
             std::filesystem::path const& path,
-            FileOptions options,
-            IntrusiveStrongRef<IAsyncRuntime>&& ref
-        ) = 0;
+            FileOptions const& options = {}) noexcept {
+            static_cast<void>(path);
+            static_cast<void>(options);
+            return std::unexpected(RuntimeResultCode::not_supported);
+        }
 
-        virtual void delay(std::chrono::milliseconds ms, IntrusiveStrongRef<IAsyncRuntime>&& ref) = 0;
+        /// Starts a one-shot timer. The returned task can be ignored or awaited.
+        [[nodiscard]] virtual IoTask<void> setTimer(
+            std::chrono::milliseconds duration) noexcept {
+            static_cast<void>(duration);
+            return IoTask<void>{RuntimeResultCode::not_supported};
+        }
 
-        virtual void setTimeout(
-            ICancellable* cancellable,
-            std::chrono::milliseconds ms,
-            IntrusiveStrongRef<IAsyncRuntime>&& ref) = 0;
+        /// Schedules a short callback on the IOCP thread at the given deadline.
+        /// The callback must not block. Its context must remain valid until the
+        /// callback has returned or cancellation has prevented it from starting.
+        [[nodiscard]] virtual Result<IntrusivePtr<IAsyncRuntimeTimer>> setTimer(
+            std::chrono::milliseconds duration,
+            TimerCallback callback,
+            void* context,
+            IntrusiveStrongRef<IntrusiveRefCounted> contextLifetime = {},
+            TimerShutdownPolicy shutdownPolicy = TimerShutdownPolicy::cancel) noexcept {
+            static_cast<void>(duration);
+            static_cast<void>(callback);
+            static_cast<void>(context);
+            static_cast<void>(contextLifetime);
+            static_cast<void>(shutdownPolicy);
+            return std::unexpected(Error::executor_unavailable);
+        }
 
-        virtual IEvent* getEvent(IntrusiveStrongRef<IAsyncRuntime>&& ref) = 0; // Заменить на абстракцию. Может использоваться в связке с DX12.
+        /// Starts waiting for an event immediately. The event must remain alive
+        /// until the wait has completed or cancellation has taken effect.
+        [[nodiscard]] virtual IoTask<void> waitEvent(IEvent const& event) noexcept {
+            static_cast<void>(event);
+            return IoTask<void>{RuntimeResultCode::not_supported};
+        }
 
-        // Подписка на системный хэндл Windows (Event, Semaphore, Mutex) с ограничением по времени
-        virtual void waitEvent(
-            IEvent* hEvent,
-            std::chrono::milliseconds timeoutMs,
-            IntrusiveStrongRef<IAsyncRuntime>&& ref) = 0; // здесь тоже
+        /// Queues a heap-owned operation for execution on the IOCP thread.
+        [[nodiscard]] virtual Status postOperation(
+            IntrusivePtr<IAsyncRuntimeOperation>& operation) noexcept = 0;
 
+        /// Associates an overlapped OS handle with the I/O completion port.
+        [[nodiscard]] virtual Result<IntrusivePtr<IAsyncRuntimeOperation>>
+        associateIoHandle(
+            std::uintptr_t nativeHandle,
+            std::uintptr_t completionKey) noexcept = 0;
+
+        /// Stops I/O dispatch and the owned background executor.
+        /// Must not be called from the IOCP callback thread.
+        [[nodiscard]] virtual Status shutdown() noexcept = 0;
         virtual ~IAsyncRuntime() = default;
     };
 
     class AsyncRuntime final {
     public:
+        explicit AsyncRuntime(IntrusivePtr<IAsyncRuntime>&& ptr) noexcept
+            : m_ptr{std::move(ptr)} {}
 
-        AsyncRuntime(IntrusivePtr<IAsyncRuntime>&& ptr) : m_ptr{std::move(ptr)} {}
+        AsyncRuntime(AsyncRuntime const&) = delete;
+        AsyncRuntime& operator=(AsyncRuntime const&) = delete;
+        AsyncRuntime(AsyncRuntime&&) noexcept = default;
+        AsyncRuntime& operator=(AsyncRuntime&&) noexcept = default;
 
-        std::expected<AsyncFile, RuntimeResultCode> createFile(
+        [[nodiscard]] IExecutor* getThreadPoolExecutor() noexcept {
+            return m_ptr ? m_ptr->getThreadPoolExecutor() : nullptr;
+        }
+
+        [[nodiscard]] IExecutor* getMainExecutor() noexcept {
+            return m_ptr ? m_ptr->getMainExecutor() : nullptr;
+        }
+
+        [[nodiscard]] IEvent* getEvent() noexcept {
+            return m_ptr ? m_ptr->getEvent() : nullptr;
+        }
+
+        [[nodiscard]] IAsyncRuntime* getRuntime() noexcept {
+            return m_ptr.get();
+        }
+
+        [[nodiscard]] std::expected<AsyncFile, RuntimeResultCode> createFile(
             std::filesystem::path const& path,
-            FileOptions options
-        ) {
-            auto refOpt = m_ptr.tryGetStrongRef();
-
-            return m_ptr->createFile(path, options, std::move(*refOpt));
+            FileOptions const& options = {}) noexcept {
+            return m_ptr
+                ? m_ptr->createFile(path, options)
+                : std::expected<AsyncFile, RuntimeResultCode>{
+                    std::unexpected(RuntimeResultCode::runtime_stopped)};
         }
 
-        void delay(std::chrono::milliseconds ms) {
-            auto refOpt = m_ptr.tryGetStrongRef();
-
-            return m_ptr->delay(ms, std::move(*refOpt));
+        [[nodiscard]] IoTask<void> setTimer(
+            std::chrono::milliseconds duration) noexcept {
+            return m_ptr
+                ? m_ptr->setTimer(duration)
+                : IoTask<void>{RuntimeResultCode::runtime_stopped};
         }
 
-        void setTimeout(
-            ICancellable* cancellable,
-            std::chrono::milliseconds ms) {
-            auto refOpt = m_ptr.tryGetStrongRef();
-
-            return m_ptr->setTimeout(cancellable, ms, std::move(*refOpt));
+        [[nodiscard]] IoTask<void> delay(
+            std::chrono::milliseconds duration) noexcept {
+            return setTimer(duration);
         }
 
-        IEvent* getEvent() {
-            auto refOpt = m_ptr.tryGetStrongRef();
-
-            return m_ptr->getEvent(std::move(*refOpt));
+        [[nodiscard]] Result<IntrusivePtr<IAsyncRuntimeTimer>> setTimer(
+            std::chrono::milliseconds duration,
+            IAsyncRuntime::TimerCallback callback,
+            void* context,
+            IntrusiveStrongRef<IntrusiveRefCounted> contextLifetime = {},
+            IAsyncRuntime::TimerShutdownPolicy shutdownPolicy =
+                IAsyncRuntime::TimerShutdownPolicy::cancel) noexcept {
+            return m_ptr
+                ? m_ptr->setTimer(
+                    duration,
+                    callback,
+                    context,
+                    std::move(contextLifetime),
+                    shutdownPolicy)
+                : Result<IntrusivePtr<IAsyncRuntimeTimer>>{
+                    std::unexpected(Error::executor_stopped)};
         }
 
-        // Подписка на системный хэндл Windows (Event, Semaphore, Mutex) с ограничением по времени
-        void waitEvent(
-            IEvent* hEvent,
-            std::chrono::milliseconds timeoutMs) {
-            auto refOpt = m_ptr.tryGetStrongRef();
+        [[nodiscard]] IoTask<void> waitEvent(IEvent const& event) noexcept {
+            return m_ptr
+                ? m_ptr->waitEvent(event)
+                : IoTask<void>{RuntimeResultCode::runtime_stopped};
+        }
 
-            return m_ptr->waitEvent(hEvent, timeoutMs, std::move(*refOpt));
-        } // здесь тоже
+        [[nodiscard]] Status postOperation(
+            IntrusivePtr<IAsyncRuntimeOperation>& operation) noexcept {
+            if (!m_ptr) {
+                return std::unexpected(Error::executor_stopped);
+            }
+            return m_ptr->postOperation(operation);
+        }
+
+        [[nodiscard]] Result<IntrusivePtr<IAsyncRuntimeOperation>>
+        associateIoHandle(
+            std::uintptr_t nativeHandle,
+            std::uintptr_t completionKey) noexcept {
+            if (!m_ptr) {
+                return std::unexpected(Error::executor_stopped);
+            }
+            return m_ptr->associateIoHandle(nativeHandle, completionKey);
+        }
+
+        [[nodiscard]] Status shutdown() noexcept {
+            return m_ptr
+                ? m_ptr->shutdown()
+                : Status{std::unexpected(Error::executor_stopped)};
+        }
 
     private:
         IntrusivePtr<IAsyncRuntime> m_ptr;
     };
 
-
+    [[nodiscard]] inline IoTask<void> delay(
+        AsyncRuntime& runtime,
+        std::chrono::milliseconds duration) noexcept {
+        return runtime.delay(duration);
+    }
 }
 
 #endif //SHUTTLE_ASYNC_I_ASYNC_RUNTIME_HPP
