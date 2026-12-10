@@ -9,7 +9,7 @@
 #include <type_traits>
 #include <utility>
 
-#include <async/detail/coroutine_frame_stack.hpp>
+#include <async/detail/coroutine_node.hpp>
 #include <async/task_state.hpp>
 
 namespace shuttle::async::detail {
@@ -165,7 +165,7 @@ namespace shuttle::async::detail {
         };
 
         [[nodiscard]] static AwaiterRef create(
-            CoroutineFrameStack& waiterStack) noexcept {
+            CoroutineNode& waiterStack) noexcept {
             auto* node = new (std::nothrow) Derived{waiterStack};
             return AwaiterRef{node};
         }
@@ -175,7 +175,7 @@ namespace shuttle::async::detail {
         }
 
     protected:
-        explicit WaitNodeCore(CoroutineFrameStack& waiterStack) noexcept
+        explicit WaitNodeCore(CoroutineNode& waiterStack) noexcept
             : m_waiterStack(&waiterStack),
               m_control(AWAITER_ACTIVE | encodePhase(Phase::Waiting)) {}
 
@@ -299,7 +299,7 @@ namespace shuttle::async::detail {
             }
         }
 
-        CoroutineFrameStack* m_waiterStack{};
+        CoroutineNode* m_waiterStack{};
         std::atomic<uint32_t> m_control{};
         std::atomic<bool> m_waitReferenceAttached{};
 
@@ -311,7 +311,7 @@ namespace shuttle::async::detail {
         : public IWaitNode,
           public WaitNodeCore<WaitNode> {
     public:
-        explicit WaitNode(CoroutineFrameStack& waiterStack) noexcept
+        explicit WaitNode(CoroutineNode& waiterStack) noexcept
             : WaitNodeCore{waiterStack} {}
 
         [[nodiscard]] bool tryNotify() noexcept override {
@@ -332,18 +332,18 @@ namespace shuttle::async::detail {
 
     template<typename T>
     class ResultWaitNode final
-        : public IResultWaitNode<T>,
+        : public IResultWaitNode,
           public WaitNodeCore<ResultWaitNode<T>> {
     public:
         using Phase = typename WaitNodeCore<ResultWaitNode<T>>::Phase;
 
-        explicit ResultWaitNode(CoroutineFrameStack& waiterStack) noexcept
+        explicit ResultWaitNode(CoroutineNode& waiterStack) noexcept
             : WaitNodeCore<ResultWaitNode<T>>{waiterStack} {}
 
-        [[nodiscard]] bool tryNotify(ConsumeResultToken<T>&& token) noexcept override {
+        [[nodiscard]] bool tryNotify(ConsumeResultToken&& token) noexcept override {
             if (!this->beginNotification()) return false;
 
-            static_assert(std::is_nothrow_move_constructible_v<ConsumeResultToken<T>>);
+            static_assert(std::is_nothrow_move_constructible_v<ConsumeResultToken>);
             m_token.emplace(std::move(token));
             this->finishNotification(Phase::Notified);
             return true;
@@ -353,16 +353,16 @@ namespace shuttle::async::detail {
             this->notifyClosedImpl();
         }
 
-        [[nodiscard]] ConsumeResultToken<T> takeResultToken() {
+        [[nodiscard]] ConsumeResultToken takeResultToken() {
             assert(this->phase() == Phase::Notified);
             assert(m_token.has_value());
-            ConsumeResultToken<T> token{std::move(*m_token)};
+            ConsumeResultToken token{std::move(*m_token)};
             m_token.reset();
             return token;
         }
 
     private:
-        std::optional<ConsumeResultToken<T>> m_token;
+        std::optional<ConsumeResultToken> m_token;
 
         ~ResultWaitNode() override = default;
 

@@ -9,7 +9,7 @@ The project is optimized for extreme core utilization on modern hardware while e
 *   **`AsyncTask<T>` & `BlockingTask<T>`:** High-performance asynchronous tasks backed by symmetric transfer, and explicit synchronous boundaries via `get()`.
 *   **`ThreadPoolExecutor`:** A fully decentralized multi-threaded scheduler using per-worker Chase-Lev deques, a global `moodycamel::ConcurrentQueue` funnel, randomized work-stealing, and atomic coalesced worker wake-ups (`Packed sleep state`) to mitigate the Thundering Herd problem.
 *   **`OneThreadExecutor`:** Serial asynchronous executor pinned to a dedicated execution thread.
-*   **Structured Concurrency:** Strict tree-like lifetime management via `CoroScope` and `JoinableScope` (root scope) combined with the internal `joinTask` guard mechanism to prevent dangling references and memory corruption of parent contexts.
+*   **Structured Concurrency:** Explicit `CoroutineScope::spawn()` and asynchronous `co_await scope.join()` for scoped child tasks, plus an internal blocking root scope for `runBlocking`.
 *   **Lock-Free State Machine:** Move-only `AsyncPromise<T>` and `AsyncFuture<T>` endpoints coordinated by a reference-counted, lock-free `AsyncSharedState<T>`.
 *   **Allocator-Aware Runtime:** Custom allocator hooks allowing precise memory placement. All core library allocations and coroutine frames are explicitly backed by the **mimalloc** low-latency memory allocator.
 *   **Robust Architecture:** `std::expected`-based system error propagation and cooperative cancellation tracking via tokens.
@@ -55,6 +55,33 @@ cmake --build build --config Release --target async_thread_pool_example async_sh
 *Guidelines:* `JoinableScope` blocks and waits for child tasks upon destruction or joining. Do not let coroutines capture references to stack objects whose lifetimes end before the join boundary. Avoid invoking `BlockingTask::get()` from a pool worker thread if that same worker is required to advance the task's progress.
 
 ## Architecture and Ownership
+
+### Tasks, coroutine scopes, and frame ownership
+
+Task coroutines have ordinary C++ signatures; they do not require a special context parameter:
+
+```cpp
+Task<int> child(int value) {
+    co_return value;
+}
+
+Task<int> parent(IExecutor& executor) {
+    CoroutineScope scope{executor};
+    auto spawned = scope.spawn(child(42));
+    if (!spawned) co_return -1;
+
+    co_await scope.join();
+    co_return 42;
+}
+
+auto result = runBlocking(parent(executor));
+```
+
+`CoroutineScope` is an ordinary local variable in the coroutine body. Tasks become its children only through `scope.spawn()`. The asynchronous `co_await scope.join()` closes the scope to further children and suspends until all registered children complete. `cancelAll()` requests cooperative cancellation of the registered direct children without waiting; call it from the scope's managing thread. The child pointers remain in a `moodycamel::ConcurrentQueue` until the scope is destroyed, while a separate counter tracks active children. A scope must not be destroyed while children are still active.
+
+Tasks can also be awaited directly with `co_await child(args...)`; this keeps the parent-child symmetric-transfer path and does not require a `CoroutineScope`. Runtime and executor dependencies are ordinary explicit parameters and are supplied to `CoroutineScope` or to `runBlocking(task, runtime)`.
+
+Every coroutine frame and its execution node are allocated independently from the heap using mimalloc. The node stores per-coroutine execution state for cancellation, suspension, executor routing, and wakeups; no coroutine frame stack allocator or required coroutine context is involved. `runBlocking(task)` blocks the calling thread until the task completes. Nested `runBlocking` calls are permitted, but are blocking operations and may deadlock if they prevent an executor or thread required for progress from running.
 
 ```text
 AsyncTask<T> / BlockingTask<T>

@@ -1,4 +1,4 @@
-#include <async/detail/coroutine_frame_stack.hpp>
+#include <async/detail/coroutine_node.hpp>
 #include <async/detail/wait_node.hpp>
 
 #include <barrier>
@@ -11,33 +11,56 @@ namespace {
     class FrameFixture {
     public:
         FrameFixture() noexcept
-            : m_frame(shuttle::async::detail::CoroutineFrameStack::
-                  allocateForCoroutine(1)),
-              m_stack(m_frame
-                  ? shuttle::async::detail::CoroutineFrameStack::stackForFrame(m_frame)
+            : m_frame(shuttle::async::detail::CoroutineNode::
+                  allocateForCoroutine(
+                      1, alignof(std::max_align_t))),
+              m_node(m_frame
+                  ? shuttle::async::detail::CoroutineNode::nodeForFrame(m_frame)
                   : nullptr) {}
 
         ~FrameFixture() {
-            shuttle::async::detail::CoroutineFrameStack::
+            shuttle::async::detail::CoroutineNode::
                 deallocateCoroutineFrame(m_frame);
         }
 
-        [[nodiscard]] shuttle::async::detail::CoroutineFrameStack* stack() const noexcept {
-            return m_stack;
+        [[nodiscard]] shuttle::async::detail::CoroutineNode* node() const noexcept {
+            return m_node;
         }
 
     private:
         void* m_frame{};
-        shuttle::async::detail::CoroutineFrameStack* m_stack{};
+        shuttle::async::detail::CoroutineNode* m_node{};
     };
 
     using WaitNode = shuttle::async::detail::WaitNode;
 
+    TEST(WaitNodeTest, ConsumeResultTokenTransfersItsIdentifierOnce) {
+        shuttle::async::ConsumeResultToken invalid;
+        EXPECT_FALSE(invalid.valid());
+        EXPECT_EQ(
+            invalid.id(),
+            shuttle::async::ConsumeResultToken::INVALID_ID);
+
+        shuttle::async::ConsumeResultToken token{42};
+
+        ASSERT_TRUE(token.valid());
+        EXPECT_EQ(token.id(), 42U);
+
+        shuttle::async::ConsumeResultToken moved{std::move(token)};
+
+        EXPECT_FALSE(token.valid());
+        EXPECT_EQ(
+            token.id(),
+            shuttle::async::ConsumeResultToken::INVALID_ID);
+        EXPECT_TRUE(moved.valid());
+        EXPECT_EQ(moved.id(), 42U);
+    }
+
     TEST(WaitNodeTest, NotificationTransitionsWaitingNodeOnce) {
         FrameFixture frame;
-        ASSERT_NE(frame.stack(), nullptr);
+        ASSERT_NE(frame.node(), nullptr);
 
-        auto awaiter = WaitNode::create(*frame.stack());
+        auto awaiter = WaitNode::create(*frame.node());
         ASSERT_TRUE(static_cast<bool>(awaiter));
         auto producer = awaiter.acquireProducer();
         ASSERT_TRUE(static_cast<bool>(producer));
@@ -50,9 +73,9 @@ namespace {
 
     TEST(WaitNodeTest, ClosingNodePublishesClosedPhase) {
         FrameFixture frame;
-        ASSERT_NE(frame.stack(), nullptr);
+        ASSERT_NE(frame.node(), nullptr);
 
-        auto awaiter = WaitNode::create(*frame.stack());
+        auto awaiter = WaitNode::create(*frame.node());
         ASSERT_TRUE(static_cast<bool>(awaiter));
         auto producer = awaiter.acquireProducer();
         ASSERT_TRUE(static_cast<bool>(producer));
@@ -66,9 +89,9 @@ namespace {
 
     TEST(WaitNodeTest, InvalidatedAwaiterCannotBeNotified) {
         FrameFixture frame;
-        ASSERT_NE(frame.stack(), nullptr);
+        ASSERT_NE(frame.node(), nullptr);
 
-        auto awaiter = WaitNode::create(*frame.stack());
+        auto awaiter = WaitNode::create(*frame.node());
         ASSERT_TRUE(static_cast<bool>(awaiter));
         auto producer = awaiter.acquireProducer();
         ASSERT_TRUE(static_cast<bool>(producer));
@@ -80,10 +103,10 @@ namespace {
 
     TEST(WaitNodeTest, NotificationRacesAwaiterInvalidation) {
         FrameFixture frame;
-        ASSERT_NE(frame.stack(), nullptr);
+        ASSERT_NE(frame.node(), nullptr);
 
         for (int iteration = 0; iteration < 256; ++iteration) {
-            auto awaiter = WaitNode::create(*frame.stack());
+            auto awaiter = WaitNode::create(*frame.node());
             ASSERT_TRUE(static_cast<bool>(awaiter));
             auto producer = awaiter.acquireProducer();
             ASSERT_TRUE(static_cast<bool>(producer));
@@ -104,10 +127,10 @@ namespace {
 
     TEST(WaitNodeTest, NotificationRacesClose) {
         FrameFixture frame;
-        ASSERT_NE(frame.stack(), nullptr);
+        ASSERT_NE(frame.node(), nullptr);
 
         for (int iteration = 0; iteration < 256; ++iteration) {
-            auto awaiter = WaitNode::create(*frame.stack());
+            auto awaiter = WaitNode::create(*frame.node());
             ASSERT_TRUE(static_cast<bool>(awaiter));
             auto producer = awaiter.acquireProducer();
             ASSERT_TRUE(static_cast<bool>(producer));

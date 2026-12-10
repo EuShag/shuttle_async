@@ -14,11 +14,9 @@ namespace shuttle::async {
     /// Blocks the calling thread until the task and its children complete.
     /// The result is returned as a value or a non-exceptional TaskStatus.
     template<typename T>
-    [[nodiscard]] std::expected<T, TaskStatus> runBlocking(Task<T>&& task) {
-        if (detail::CoroutineFrameStack::current()) {
-            return std::unexpected(TaskStatus::nested_run_blocking);
-        }
-
+    [[nodiscard]] std::expected<T, TaskStatus> runBlocking(
+        Task<T>&& task,
+        IAsyncRuntime* runtime) {
         class BlockingExecutor final : public IThreadPinnedExecutor {
             class BlockingJoinToken final : public IJoinToken {
             public:
@@ -107,16 +105,16 @@ namespace shuttle::async {
             executor = &*localExecutor;
         }
 
-        JoinableCoroutineScope rootScope{nullptr, nullptr};
-        auto* const frameStack = handle.promise().frameStack();
+        JoinableCoroutineScope rootScope{runtime};
+        auto* const node = handle.promise().node();
+        handle.promise().setAsyncRuntime(runtime);
         rootScope->attachChild();
-        frameStack->setCompletionCallback(
+        node->setCompletionCallback(
             rootScope.get(),
-            [](void* context) noexcept {
+            [](void* context, TaskControlBlockBase*) noexcept {
                 static_cast<CoroutineScope*>(context)->detachChild();
             });
-        task.initCoroutineScope(*rootScope.get());
-        frameStack->m_pExecutor = executor;
+        node->m_pExecutor = executor;
 
         const Status scheduled = executor->execute(handle);
         if (!scheduled) {

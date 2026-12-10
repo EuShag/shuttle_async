@@ -4,20 +4,18 @@
 #include <atomic>
 #include <cassert>
 #include <cstdint>
-#include <optional>
-
-#include <async/coroutine_scope.hpp>
-#include <async/detail/coroutine_frame_stack.hpp>
+#include <async/detail/coroutine_node.hpp>
 #include <async/error.hpp>
 #include <async/i_executor.hpp>
 #include <async/task_state.hpp>
 
 namespace shuttle::async {
+    class IAsyncRuntime;
+
     class TaskControlBlockBase {
     public:
-        TaskControlBlockBase();
+        TaskControlBlockBase() noexcept = default;
 
-        void initCoroutineScope(CoroutineScope& parentScope, IAsyncRuntime* asyncRuntime = nullptr) noexcept;
         bool tryAcquireReference() noexcept;
         void releaseReference() noexcept;
         bool tryAcquireTask() noexcept;
@@ -29,8 +27,8 @@ namespace shuttle::async {
         bool onStarted() noexcept;
         bool onResumed() noexcept;
         bool onCompleted() noexcept;
-        void bindCoroutineFrame(
-            detail::CoroutineFrameStack* frameStack,
+        void bindCoroutineNode(
+            detail::CoroutineNode* node,
             std::coroutine_handle<> coroutine) noexcept;
         void activateSymmetricChild(
             TaskControlBlockBase& child,
@@ -40,16 +38,34 @@ namespace shuttle::async {
             return m_parentCoroutine == nullptr;
         }
         [[nodiscard]] bool isCancelled() const noexcept {
-            return StateWord{m_frameStack->m_state.load(std::memory_order_acquire)}
+            return StateWord{m_node->m_state.load(std::memory_order_acquire)}
                 .cancellationState() == CancellationState::Cancelled;
         }
-        [[nodiscard]] detail::CoroutineFrameStack* frameStack() const noexcept {
-            return m_frameStack;
+        [[nodiscard]] detail::CoroutineNode* node() const noexcept {
+            return m_node;
+        }
+        void setExecutor(IExecutor* executor) noexcept {
+            m_node->m_pExecutor = executor;
+            if (auto* const child =
+                    m_activeSymmetricChild.load(std::memory_order_acquire)) {
+                child->setExecutor(executor);
+            }
+        }
+        [[nodiscard]] IAsyncRuntime* asyncRuntime() const noexcept {
+            return m_asyncRuntimePtr;
+        }
+        void setAsyncRuntime(IAsyncRuntime* runtime) noexcept {
+            m_asyncRuntimePtr = runtime;
+        }
+        void setCompletionCallback(
+            void* context,
+            detail::CoroutineNode::CompletionCallback callback) noexcept {
+            m_node->setCompletionCallback(context, callback);
         }
         void setResultReleaseCallback(
             void* context,
-            detail::CoroutineFrameStack::ResultReleaseCallback callback) noexcept {
-            m_frameStack->setResultReleaseCallback(context, callback);
+            detail::CoroutineNode::ResultReleaseCallback callback) noexcept {
+            m_node->setResultReleaseCallback(context, callback);
         }
 
         // Для broadcast каналов, где потоки не конкурируют за объект, а просто ждут сигнала
@@ -57,9 +73,22 @@ namespace shuttle::async {
         template<typename IS_READY_FUNC, typename ADD_TO_WAITER_FUNC>
         bool trySuspend(IS_READY_FUNC&& isValueReadyFunc, ADD_TO_WAITER_FUNC&& addToWaiterFunc) {
             auto releaseResult = []() noexcept {};
-            if (!tryRegisterWaiter(isValueReadyFunc, releaseResult, addToWaiterFunc)) return false;
+            if (!tryRegisterWaiter(isValueReadyFunc, releaseResult, addToWaiterFunc)) {
+                if (StateWord{m_node->m_state.load(std::memory_order_acquire)}
+                        .executionState() == ExecutionState::Ready) {
+                    static_cast<void>(onResumed());
+                }
+                return false;
+            }
             const auto preparation = trySuspendExecution();
-            return tryCompleteSuspend(isValueReadyFunc, releaseResult, preparation);
+            const bool suspended = tryCompleteSuspend(
+                isValueReadyFunc, releaseResult, preparation);
+            if (!suspended &&
+                StateWord{m_node->m_state.load(std::memory_order_acquire)}
+                    .executionState() == ExecutionState::Ready) {
+                static_cast<void>(onResumed());
+            }
+            return suspended;
         }
 
         // Используется для каналов, где значение захватывается из MPMC очереди значений.
@@ -70,9 +99,23 @@ namespace shuttle::async {
             TRY_ACQUIRE_RESULT_FUNC&& tryAcquireResultFunc,
             RELEASE_RESULT_FUNC&& releaseResultFunc,
             ADD_TO_WAITER_FUNC&& addToWaiterFunc) {
-            if (!tryRegisterWaiter(tryAcquireResultFunc, releaseResultFunc, addToWaiterFunc)) return false;
+            if (!tryRegisterWaiter(
+                    tryAcquireResultFunc, releaseResultFunc, addToWaiterFunc)) {
+                if (StateWord{m_node->m_state.load(std::memory_order_acquire)}
+                        .executionState() == ExecutionState::Ready) {
+                    static_cast<void>(onResumed());
+                }
+                return false;
+            }
             const auto preparation = trySuspendExecution();
-            return tryCompleteSuspend(tryAcquireResultFunc, releaseResultFunc, preparation);
+            const bool suspended = tryCompleteSuspend(
+                tryAcquireResultFunc, releaseResultFunc, preparation);
+            if (!suspended &&
+                StateWord{m_node->m_state.load(std::memory_order_acquire)}
+                    .executionState() == ExecutionState::Ready) {
+                static_cast<void>(onResumed());
+            }
+            return suspended;
         }
 
         // true - если удалось войти в критическую секцию non-cancellable
@@ -97,7 +140,7 @@ namespace shuttle::async {
             TRY_ACQUIRE_FUNC& tryAcquireFunc,
             RELEASE_RESULT_FUNC& releaseResultFunc,
             ADD_TO_WAITER_FUNC& addToWaiterFunc) {
-            StateWord current{m_frameStack->m_state.load(std::memory_order_acquire)};
+            StateWord current{m_node->m_state.load(std::memory_order_acquire)};
             while (true) {
                 const auto executionState = current.executionState();
                 assert(executionState == ExecutionState::Running &&
@@ -108,7 +151,7 @@ namespace shuttle::async {
                     StateWord desired = current.with()
                         .incrementEpoch()
                         .setExecutionState(ExecutionState::Ready);
-                    if (m_frameStack->m_state.compare_exchange_strong(
+                    if (m_node->m_state.compare_exchange_strong(
                         current, desired,
                         std::memory_order_seq_cst, std::memory_order_relaxed)) {
                         return false;
@@ -120,7 +163,7 @@ namespace shuttle::async {
                     StateWord desired = current.with()
                         .incrementEpoch()
                         .setExecutionState(ExecutionState::Ready);
-                    if (m_frameStack->m_state.compare_exchange_strong(
+                    if (m_node->m_state.compare_exchange_strong(
                         current, desired,
                         std::memory_order_seq_cst, std::memory_order_relaxed)) {
                         return false;
@@ -132,16 +175,16 @@ namespace shuttle::async {
                 StateWord desired = current.with()
                     .incrementEpoch()
                     .setExecutionState(ExecutionState::Pending);
-                const bool acquiredReference = m_frameStack->tryAcquireReference();
+                const bool acquiredReference = m_node->tryAcquireReference();
                 assert(acquiredReference && "Waiter node must hold a frame reference");
                 if (!acquiredReference) return false;
-                if (m_frameStack->m_state.compare_exchange_strong(
+                if (m_node->m_state.compare_exchange_strong(
                     current, desired,
                     std::memory_order_seq_cst, std::memory_order_relaxed)) {
-                    addToWaiterFunc(m_frameStack);
+                    addToWaiterFunc(m_node);
                     return true;
                 }
-                m_frameStack->releaseReference();
+                m_node->releaseReference();
             }
         }
 
@@ -152,7 +195,7 @@ namespace shuttle::async {
             TRY_ACQUIRE_FUNC& tryAcquireFunc,
             RELEASE_RESULT_FUNC&& releaseResultFunc,
             SuspendPreparation preparation) {
-            StateWord current{m_frameStack->m_state.load(std::memory_order_acquire)};
+            StateWord current{m_node->m_state.load(std::memory_order_acquire)};
             while (true) {
                 const auto executionState = current.executionState();
                 assert(executionState != ExecutionState::Preempted &&
@@ -165,7 +208,9 @@ namespace shuttle::async {
                         static_cast<void>(tryAcquireFunc());
                     }
                     return preparation == SuspendPreparation::ReadyToSuspend &&
-                        executionState == ExecutionState::Ready;
+                        (executionState == ExecutionState::Ready ||
+                         executionState == ExecutionState::Running ||
+                         executionState == ExecutionState::Completed);
                 }
                 if (current.cancellationState() == CancellationState::Cancelled) {
                     return preparation == SuspendPreparation::ReadyToSuspend;
@@ -177,7 +222,7 @@ namespace shuttle::async {
                 StateWord desired = current.with()
                     .incrementEpoch()
                     .setExecutionState(ExecutionState::Ready);
-                if (m_frameStack->m_state.compare_exchange_strong(
+                if (m_node->m_state.compare_exchange_strong(
                     current, desired,
                     std::memory_order_seq_cst, std::memory_order_relaxed)) {
                     return false;
@@ -191,20 +236,21 @@ namespace shuttle::async {
 
         static constexpr uint64_t CANCEL_INITIATED_MASK = 0x1ULL;
         static constexpr uint64_t TERMINATED_MASK = 0x2ULL;
-        static constexpr uint64_t REF_COUNT_INCREMENT = 0x4ULL;
-        static constexpr uint64_t REF_COUNT_MASK = ~0x3ULL;
+        static constexpr uint64_t CREATED_MASK = 0x4ULL;
+        static constexpr uint64_t REF_COUNT_INCREMENT = 0x8ULL;
+        static constexpr uint64_t REF_COUNT_MASK = ~0x7ULL;
 
         bool enterCancellationDeferredSection(bool allowCancelled) noexcept;
         void releaseTaskImpl(bool cancelIfLast) noexcept;
         void destroyCoroutine() noexcept;
     protected:
-        std::optional<CoroutineScope> m_scopeOpt;
-        std::atomic_uint64_t m_taskRefCounter{};
+        std::atomic_uint64_t m_taskRefCounter{CREATED_MASK};
         std::atomic_uint64_t m_refCounter{1};
 
         IAsyncRuntime* m_asyncRuntimePtr{};
-        detail::CoroutineFrameStack* m_frameStack{};
+        detail::CoroutineNode* m_node{};
         TaskControlBlockBase* m_parentCoroutine{};
+        std::atomic<TaskControlBlockBase*> m_activeSymmetricChild{};
         std::coroutine_handle<> m_coroutineHandle{};
     };
 

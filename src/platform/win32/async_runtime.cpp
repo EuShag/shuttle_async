@@ -6,7 +6,7 @@
 #include <utility>
 
 #include <async/async_io.hpp>
-#include <async/detail/coroutine_frame_stack.hpp>
+#include <async/detail/coroutine_node.hpp>
 #include <async/thread_pool_executor/thread_pool_executor.hpp>
 
 namespace shuttle::async::win32 {

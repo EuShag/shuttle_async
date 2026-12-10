@@ -1,4 +1,7 @@
 #include <async/blocking_context.hpp>
+#include <async/coroutine_scope.hpp>
+#include <async/i_executor.hpp>
+#include <async/task.hpp>
 
 #include <atomic>
 #include <coroutine>
@@ -10,6 +13,7 @@
 
 namespace {
 
+    using shuttle::async::CoroutineScope;
     using shuttle::async::Task;
 
     Task<int> returnValue(int value) {
@@ -21,19 +25,20 @@ namespace {
     }
 
     Task<int> awaitChild(int value) {
-        auto result = co_await returnValue(value);
-        if (!result) {
-            co_return -1;
-        }
-        co_return *result + 1;
+        co_return (co_await returnValue(value)).value() + 1;
     }
 
-    Task<int> awaitNestedChildren(int value) {
-        auto result = co_await awaitChild(value);
-        if (!result) {
-            co_return -1;
-        }
-        co_return *result + 1;
+    Task<int> awaitNestedChild() {
+        co_return (co_await awaitChild(37)).value() + 1;
+    }
+
+    Task<int> invokeNestedRunBlocking() {
+        co_return shuttle::async::runBlocking(returnValue(23)).value();
+    }
+
+    Task<void> countCompletion(std::atomic<int>* completions) {
+        completions->fetch_add(1, std::memory_order_relaxed);
+        co_return;
     }
 
     struct MoveOnlyValue {
@@ -50,14 +55,6 @@ namespace {
         co_return MoveOnlyValue{31};
     }
 
-    Task<shuttle::async::TaskStatus> callNestedRunBlocking(Task<int>* task) {
-        auto result = shuttle::async::runBlocking(std::move(*task));
-        if (result) {
-            co_return shuttle::async::TaskStatus::cancelled;
-        }
-        co_return result.error();
-    }
-
     struct WorkerResumeAwaitable {
         std::shared_ptr<std::atomic_bool> resumed;
 
@@ -66,12 +63,9 @@ namespace {
         }
 
         void await_suspend(std::coroutine_handle<> continuation) const {
-            auto* const stack =
-                shuttle::async::detail::CoroutineFrameStack::stackForFrame(
-                    continuation.address());
             auto signal = resumed;
-            std::thread([continuation, stack, signal = std::move(signal)] {
-                shuttle::async::detail::resumeCoroutine({continuation, stack});
+            std::thread([continuation, signal = std::move(signal)] {
+                shuttle::async::detail::resumeCoroutine({continuation});
                 signal->store(true, std::memory_order_release);
                 signal->notify_one();
             }).detach();
@@ -86,31 +80,66 @@ namespace {
         co_return co_await WorkerResumeAwaitable{std::move(resumed)};
     }
 
-    TEST(RunBlockingTest, ReturnsTaskValue) {
-        auto result = shuttle::async::runBlocking(returnValue(42));
+    struct CancelFromScopeAwaitable {
+        CoroutineScope& scope;
+        bool& cancelled;
+        shuttle::async::TaskControlBlockBase* controlBlock{};
 
-        ASSERT_TRUE(result.has_value());
-        EXPECT_EQ(*result, 42);
+        bool await_ready() const noexcept {
+            return false;
+        }
+
+        template<typename Promise>
+        bool await_suspend(std::coroutine_handle<Promise> coroutine) noexcept {
+            controlBlock = &coroutine.promise();
+            return coroutine.promise().trySuspend(
+                []() noexcept { return false; },
+                [this](shuttle::async::detail::CoroutineNode*) noexcept {
+                    scope.cancelAll();
+                });
+        }
+
+        void await_resume() const noexcept {
+            cancelled = controlBlock->isCancelled();
+        }
+    };
+
+    Task<void> cancelWhenStarted(CoroutineScope& scope, bool& cancelled) {
+        co_await CancelFromScopeAwaitable{scope, cancelled};
     }
 
-    TEST(RunBlockingTest, SupportsVoidTasks) {
-        auto result = shuttle::async::runBlocking(returnVoid());
-
-        EXPECT_TRUE(result.has_value());
+    Task<int> spawnAndJoinChildren(std::atomic<int>& completions) {
+        auto* executor = shuttle::async::IExecutor::getThreadPinnedExecutor();
+        CoroutineScope scope{*executor};
+        if (!scope.spawn(countCompletion(&completions)) ||
+            !scope.spawn(countCompletion(&completions))) {
+            co_return -1;
+        }
+        co_await scope.join();
+        co_return completions.load(std::memory_order_relaxed);
     }
 
-    TEST(RunBlockingTest, AwaitsChildTasks) {
-        auto result = shuttle::async::runBlocking(awaitChild(10));
-
-        ASSERT_TRUE(result.has_value());
-        EXPECT_EQ(*result, 11);
+    Task<bool> cancelChildren() {
+        auto* executor = shuttle::async::IExecutor::getThreadPinnedExecutor();
+        CoroutineScope scope{*executor};
+        bool childCancelled = false;
+        if (!scope.spawn(cancelWhenStarted(scope, childCancelled))) {
+            co_return false;
+        }
+        co_await scope.join();
+        co_return childCancelled;
     }
 
-    TEST(RunBlockingTest, AwaitsNestedChildTasks) {
-        auto result = shuttle::async::runBlocking(awaitNestedChildren(10));
+    TEST(RunBlockingTest, ReturnsValueFromTask) {
+        EXPECT_EQ(shuttle::async::runBlocking(returnValue(42)), 42);
+    }
 
-        ASSERT_TRUE(result.has_value());
-        EXPECT_EQ(*result, 12);
+    TEST(RunBlockingTest, WaitsForVoidTask) {
+        EXPECT_TRUE(shuttle::async::runBlocking(returnVoid()).has_value());
+    }
+
+    TEST(RunBlockingTest, RunsNestedAwaitChain) {
+        EXPECT_EQ(shuttle::async::runBlocking(awaitNestedChild()).value(), 39);
     }
 
     TEST(RunBlockingTest, ReturnsMoveOnlyResult) {
@@ -118,6 +147,23 @@ namespace {
 
         ASSERT_TRUE(result.has_value());
         EXPECT_EQ(result->value, 31);
+    }
+
+    TEST(RunBlockingTest, AllowsNestedRunBlocking) {
+        EXPECT_EQ(shuttle::async::runBlocking(invokeNestedRunBlocking()), 23);
+    }
+
+    TEST(RunBlockingTest, ScopeSpawnRunsChildrenAndJoinWaitsForThem) {
+        std::atomic<int> completions{};
+
+        EXPECT_EQ(
+            shuttle::async::runBlocking(spawnAndJoinChildren(completions)),
+            2);
+        EXPECT_EQ(completions.load(std::memory_order_relaxed), 2);
+    }
+
+    TEST(RunBlockingTest, ScopeCancellationCancelsChildren) {
+        EXPECT_TRUE(shuttle::async::runBlocking(cancelChildren()));
     }
 
     TEST(RunBlockingTest, CanBeCalledSequentiallyOnSameThread) {
@@ -131,7 +177,8 @@ namespace {
 
     TEST(RunBlockingTest, CompletesAfterWorkerResumesTask) {
         auto resumed = std::make_shared<std::atomic_bool>(false);
-        auto result = shuttle::async::runBlocking(awaitWorkerResume(resumed));
+        auto result = shuttle::async::runBlocking(
+            awaitWorkerResume(resumed));
 
         ASSERT_TRUE(result.has_value());
         EXPECT_EQ(*result, 64);
@@ -140,14 +187,13 @@ namespace {
         }
     }
 
-    TEST(RunBlockingTest, RejectsNestedInvocation) {
-        auto nestedTask = returnValue(23);
-        auto result = shuttle::async::runBlocking(callNestedRunBlocking(&nestedTask));
+    TEST(RunBlockingTest, ExecutesOnCallingThread) {
+        const auto callingThread = std::this_thread::get_id();
+        auto task = [&]() -> Task<std::thread::id> {
+            co_return std::this_thread::get_id();
+        };
 
-        ASSERT_TRUE(result.has_value());
-        EXPECT_EQ(
-            *result,
-            shuttle::async::TaskStatus::nested_run_blocking);
+        EXPECT_EQ(shuttle::async::runBlocking(task()), callingThread);
     }
 
 }

@@ -4,9 +4,23 @@
 
 namespace shuttle::async {
 
-    TaskControlBlockBase::TaskControlBlockBase() = default;
+    void detail::resumeCoroutine(detail::CoroutineWorkItem item) noexcept {
+        if (!item.coroutine || item.coroutine == std::noop_coroutine()) return;
 
-    void detail::CoroutineFrameStack::notifyCompletion() noexcept {
+        if (auto* const node = detail::CoroutineNode::nodeForFrame(
+                item.coroutine.address())) {
+            StateWord const state{node->m_state.load(std::memory_order_acquire)};
+            if (state.executionState() == ExecutionState::Ready) {
+                if (auto* const owner = node->m_pOwner.load(std::memory_order_acquire)) {
+                    if (!owner->onResumed()) return;
+                }
+            }
+        }
+
+        item.coroutine.resume();
+    }
+
+    void detail::CoroutineNode::notifyCompletion() noexcept {
         if (StateWord{m_state.load(std::memory_order_acquire)}
                 .executionState() != ExecutionState::Completed) {
             return;
@@ -20,48 +34,38 @@ namespace shuttle::async {
             m_completionContext.exchange(nullptr, std::memory_order_relaxed);
         TaskControlBlockBase* const owner = m_pOwner.load(std::memory_order_acquire);
         const bool retainedOwner = owner && owner->tryAcquireReference();
-        callback(context);
+        callback(context, owner);
         if (retainedOwner) owner->releaseReference();
     }
 
-    void TaskControlBlockBase::bindCoroutineFrame(
-        detail::CoroutineFrameStack* frameStack,
+    void TaskControlBlockBase::bindCoroutineNode(
+        detail::CoroutineNode* node,
         std::coroutine_handle<> coroutine) noexcept {
-        assert(frameStack != nullptr);
-        m_frameStack = frameStack;
+        assert(node != nullptr);
+        m_node = node;
         m_coroutineHandle = coroutine;
-        if (!m_frameStack->activeCoroutine()) {
-            m_frameStack->m_pOwner.store(this, std::memory_order_release);
-            m_frameStack->setActiveCoroutine(coroutine);
-        }
+        m_node->m_pOwner.store(this, std::memory_order_release);
+        m_node->setActiveCoroutine(coroutine);
     }
 
     void TaskControlBlockBase::activateSymmetricChild(
         TaskControlBlockBase& child,
         std::coroutine_handle<> childCoroutine) noexcept {
-        if (m_frameStack != child.m_frameStack) {
-            std::terminate();
-        }
         child.m_parentCoroutine = this;
-        m_frameStack->m_pOwner.store(&child, std::memory_order_release);
-        m_frameStack->setActiveCoroutine(childCoroutine);
+        m_activeSymmetricChild.store(&child, std::memory_order_release);
+        child.m_node->m_pExecutor = m_node->m_pExecutor;
+        child.m_node->setActiveCoroutine(childCoroutine);
+        if (isCancelled()) {
+            static_cast<void>(child.tryCancel());
+        }
     }
 
     void TaskControlBlockBase::restoreSymmetricParent() noexcept {
         assert(m_parentCoroutine != nullptr);
         if (!m_parentCoroutine) return;
-        m_frameStack->m_pOwner.store(m_parentCoroutine, std::memory_order_release);
-        m_frameStack->setActiveCoroutine(m_parentCoroutine->m_coroutineHandle);
-    }
-
-    void TaskControlBlockBase::initCoroutineScope(
-        CoroutineScope& parentScope,
-        IAsyncRuntime* asyncRuntime) noexcept {
-        if (!m_scopeOpt) {
-            m_asyncRuntimePtr =
-                asyncRuntime != nullptr ? asyncRuntime : parentScope.runtime();
-            parentScope.createChild(m_scopeOpt, asyncRuntime);
-        }
+        TaskControlBlockBase* expected = this;
+        static_cast<void>(m_parentCoroutine->m_activeSymmetricChild.compare_exchange_strong(
+            expected, nullptr, std::memory_order_acq_rel, std::memory_order_relaxed));
     }
 
     bool TaskControlBlockBase::tryAcquireReference() noexcept {
@@ -153,7 +157,7 @@ namespace shuttle::async {
         }
     }
 
-    bool detail::CoroutineFrameStack::tryAcquireReference() noexcept {
+    bool detail::CoroutineNode::tryAcquireReference() noexcept {
         TaskControlBlockBase* const owner = m_pOwner.load(std::memory_order_acquire);
         if (!owner || !owner->tryAcquireReference()) return false;
         TaskControlBlockBase* expected = nullptr;
@@ -166,14 +170,14 @@ namespace shuttle::async {
         return false;
     }
 
-    void detail::CoroutineFrameStack::releaseReference() noexcept {
+    void detail::CoroutineNode::releaseReference() noexcept {
         if (TaskControlBlockBase* const owner = m_waitOwner.exchange(
             nullptr, std::memory_order_acq_rel)) {
             owner->releaseReference();
         }
     }
 
-    void detail::CoroutineFrameStack::resumeAndReleaseReference() noexcept {
+    void detail::CoroutineNode::resumeAndReleaseReference() noexcept {
         if (TaskControlBlockBase* const owner = m_waitOwner.exchange(
             nullptr, std::memory_order_acq_rel)) {
             owner->tryResume();
@@ -182,12 +186,30 @@ namespace shuttle::async {
     }
 
     bool TaskControlBlockBase::tryCancel() noexcept {
-        StateWord current{m_frameStack->m_state.load(std::memory_order_acquire)};
+        StateWord current{m_node->m_state.load(std::memory_order_acquire)};
         while (true) {
             const auto executionState = current.executionState();
             const auto cancellationState = current.cancellationState();
-            if (executionState == ExecutionState::Created ||
-                executionState == ExecutionState::Completed) {
+            if ((m_taskRefCounter.load(std::memory_order_acquire) & CREATED_MASK) != 0) {
+                if (cancellationState == CancellationState::Cancelled ||
+                    cancellationState == CancellationState::CancelPending) {
+                    return false;
+                }
+                if (m_parentCoroutine == nullptr) {
+                    terminateTask();
+                    return false;
+                }
+                StateWord desired = current.with()
+                    .incrementEpoch()
+                    .setCancellationState(CancellationState::Cancelled);
+                if (m_node->m_state.compare_exchange_strong(
+                    current, desired,
+                    std::memory_order_seq_cst, std::memory_order_relaxed)) {
+                    return true;
+                }
+                continue;
+            }
+            if (executionState == ExecutionState::Completed) {
                 terminateTask();
                 return false;
             }
@@ -202,7 +224,7 @@ namespace shuttle::async {
                 StateWord desired = current.with()
                     .setCancellationState(CancellationState::CancelPending)
                     .incrementEpoch();
-                if (m_frameStack->m_state.compare_exchange_strong(
+                if (m_node->m_state.compare_exchange_strong(
                     current, desired,
                     std::memory_order_seq_cst, std::memory_order_relaxed)) {
                     return false;
@@ -218,40 +240,43 @@ namespace shuttle::async {
             }
             const bool releasingResult = executionState == ExecutionState::Ready;
             if (releasingResult) {
-                m_frameStack->beginResultRelease();
+                m_node->beginResultRelease();
             }
-            if (!m_frameStack->m_state.compare_exchange_strong(
+            if (!m_node->m_state.compare_exchange_strong(
                 current, desired,
                 std::memory_order_seq_cst, std::memory_order_relaxed)) {
                 if (releasingResult) {
-                    m_frameStack->endResultRelease();
+                    m_node->endResultRelease();
                 }
                 continue;
             }
 
             if (releasingResult) {
-                m_frameStack->releaseAcquiredResult();
-                m_frameStack->endResultRelease();
+                m_node->releaseAcquiredResult();
+                m_node->endResultRelease();
             }
             else if (executionState == ExecutionState::Suspend) {
-                auto result = m_frameStack->m_pExecutor
-                    ? m_frameStack->m_pExecutor->execute(m_frameStack->activeCoroutine())
+                auto result = m_node->m_pExecutor
+                    ? m_node->m_pExecutor->execute(m_coroutineHandle)
                     : Status{std::unexpected{Error::executor_unavailable}};
                 if (!result.has_value()) {
-                    detail::resumeCoroutine({m_frameStack->activeCoroutine(), m_frameStack});
+                    detail::resumeCoroutine({m_coroutineHandle});
                 }
+            }
+            if (auto* const child =
+                    m_activeSymmetricChild.load(std::memory_order_acquire)) {
+                static_cast<void>(child->tryCancel());
             }
             return true;
         }
     }
 
     bool TaskControlBlockBase::tryResume() noexcept {
-        StateWord current{m_frameStack->m_state.load(std::memory_order_acquire)};
+        StateWord current{m_node->m_state.load(std::memory_order_acquire)};
         while (true) {
             const auto executionState = current.executionState();
             if (executionState == ExecutionState::Ready ||
                 executionState == ExecutionState::Running ||
-                executionState == ExecutionState::Created ||
                 executionState == ExecutionState::Preempted ||
                 executionState == ExecutionState::Completed) {
                 return false;
@@ -260,7 +285,7 @@ namespace shuttle::async {
                 const StateWord desiredState = current.with()
                     .incrementEpoch()
                     .setExecutionState(ExecutionState::Preempted);
-                if (m_frameStack->m_state.compare_exchange_strong(current, desiredState)) {
+                if (m_node->m_state.compare_exchange_strong(current, desiredState)) {
                     return false;
                 }
                 continue;
@@ -269,13 +294,13 @@ namespace shuttle::async {
                 const StateWord desiredState = current.with()
                     .incrementEpoch()
                     .setExecutionState(ExecutionState::Ready);
-                if (m_frameStack->m_state.compare_exchange_strong(current, desiredState)) {
-                    if (m_frameStack->m_pExecutor) {
-                        auto result = m_frameStack->m_pExecutor->execute(
-                            m_frameStack->activeCoroutine());
+                if (m_node->m_state.compare_exchange_strong(current, desiredState)) {
+                    if (m_node->m_pExecutor) {
+                        auto result = m_node->m_pExecutor->execute(
+                            m_coroutineHandle);
                         if (result.has_value()) return true;
                     }
-                    detail::resumeCoroutine({m_frameStack->activeCoroutine(), m_frameStack});
+                    detail::resumeCoroutine({m_coroutineHandle});
                     return false;
                 }
             }
@@ -283,19 +308,11 @@ namespace shuttle::async {
     }
 
     bool TaskControlBlockBase::onStarted() noexcept {
-        StateWord current{m_frameStack->m_state.load(std::memory_order_acquire)};
-        if (m_parentCoroutine) {
-            return current.executionState() == ExecutionState::Running;
-        }
+        uint64_t current = m_taskRefCounter.load(std::memory_order_acquire);
         while (true) {
-            assert(current.executionState() == ExecutionState::Created &&
-                "Initial suspend can only resume a newly created coroutine");
-            if (current.executionState() != ExecutionState::Created) return false;
-
-            const StateWord desired = current.with()
-                .incrementEpoch()
-                .setExecutionState(ExecutionState::Running);
-            if (m_frameStack->m_state.compare_exchange_strong(
+            if ((current & CREATED_MASK) == 0) return false;
+            const uint64_t desired = current & ~CREATED_MASK;
+            if (m_taskRefCounter.compare_exchange_strong(
                 current, desired,
                 std::memory_order_acq_rel, std::memory_order_acquire)) {
                 return true;
@@ -304,9 +321,9 @@ namespace shuttle::async {
     }
 
     bool TaskControlBlockBase::onResumed() noexcept {
-        StateWord current{m_frameStack->m_state.load(std::memory_order_acquire)};
+        StateWord current{m_node->m_state.load(std::memory_order_acquire)};
         while (true) {
-            m_frameStack->waitForResultRelease();
+            m_node->waitForResultRelease();
             assert(current.executionState() == ExecutionState::Ready &&
                 "A resumed coroutine must be in Ready state");
             if (current.executionState() != ExecutionState::Ready) return false;
@@ -314,21 +331,18 @@ namespace shuttle::async {
             const StateWord desired = current.with()
                 .incrementEpoch()
                 .setExecutionState(ExecutionState::Running);
-            if (m_frameStack->m_state.compare_exchange_strong(
+            if (m_node->m_state.compare_exchange_strong(
                 current, desired,
                 std::memory_order_acq_rel, std::memory_order_acquire)) {
-                m_frameStack->waitForResultRelease();
-                m_frameStack->clearResultReleaseCallback();
+                m_node->waitForResultRelease();
+                m_node->clearResultReleaseCallback();
                 return true;
             }
         }
     }
 
     bool TaskControlBlockBase::onCompleted() noexcept {
-        if (m_parentCoroutine) {
-            return m_frameStack->activeCoroutine() == m_coroutineHandle;
-        }
-        StateWord current{m_frameStack->m_state.load(std::memory_order_acquire)};
+        StateWord current{m_node->m_state.load(std::memory_order_acquire)};
         while (true) {
             assert(current.executionState() == ExecutionState::Running &&
                 "Only a running coroutine can complete");
@@ -337,7 +351,7 @@ namespace shuttle::async {
             const StateWord desired = current.with()
                 .incrementEpoch()
                 .setExecutionState(ExecutionState::Completed);
-            if (m_frameStack->m_state.compare_exchange_strong(
+            if (m_node->m_state.compare_exchange_strong(
                 current, desired,
                 std::memory_order_acq_rel, std::memory_order_acquire)) {
                 return true;
@@ -346,7 +360,7 @@ namespace shuttle::async {
     }
 
     TaskControlBlockBase::SuspendPreparation TaskControlBlockBase::trySuspendExecution() noexcept {
-        StateWord current{m_frameStack->m_state.load(std::memory_order_acquire)};
+        StateWord current{m_node->m_state.load(std::memory_order_acquire)};
         while (true) {
             const auto executionState = current.executionState();
             assert(executionState == ExecutionState::Pending ||
@@ -357,7 +371,7 @@ namespace shuttle::async {
                 const StateWord desired = current.with()
                     .incrementEpoch()
                     .setExecutionState(ExecutionState::Ready);
-                if (m_frameStack->m_state.compare_exchange_strong(
+                if (m_node->m_state.compare_exchange_strong(
                     current, desired,
                     std::memory_order_seq_cst, std::memory_order_relaxed)) {
                     return SuspendPreparation::Preempted;
@@ -373,7 +387,7 @@ namespace shuttle::async {
                 StateWord desired = current.with()
                     .incrementEpoch()
                     .setExecutionState(ExecutionState::Ready);
-                if (m_frameStack->m_state.compare_exchange_strong(
+                if (m_node->m_state.compare_exchange_strong(
                     current, desired,
                     std::memory_order_seq_cst, std::memory_order_relaxed)) {
                     return SuspendPreparation::Cancelled;
@@ -385,7 +399,7 @@ namespace shuttle::async {
                 StateWord desired = current.with()
                     .incrementEpoch()
                     .setExecutionState(ExecutionState::Suspend);
-                if (m_frameStack->m_state.compare_exchange_strong(
+                if (m_node->m_state.compare_exchange_strong(
                     current, desired,
                     std::memory_order_seq_cst, std::memory_order_relaxed)) {
                     return SuspendPreparation::ReadyToSuspend;
@@ -407,7 +421,7 @@ namespace shuttle::async {
 
     bool TaskControlBlockBase::enterCancellationDeferredSection(
         bool allowCancelled) noexcept {
-        StateWord current{m_frameStack->m_state.load(std::memory_order_acquire)};
+        StateWord current{m_node->m_state.load(std::memory_order_acquire)};
         while (true) {
             const auto cancellationState = current.cancellationState();
             if ((cancellationState == CancellationState::Cancelled && !allowCancelled) ||
@@ -427,7 +441,7 @@ namespace shuttle::async {
                 desired.setCancellationState(CancellationState::NonCancellable);
             }
             desired.incrementEpoch();
-            if (m_frameStack->m_state.compare_exchange_strong(
+            if (m_node->m_state.compare_exchange_strong(
                 current, desired,
                 std::memory_order_seq_cst, std::memory_order_relaxed)) {
                 return true;
@@ -440,7 +454,7 @@ namespace shuttle::async {
     }
 
     bool TaskControlBlockBase::leaveNonCancellableSection() noexcept {
-        StateWord current{m_frameStack->m_state.load(std::memory_order_acquire)};
+        StateWord current{m_node->m_state.load(std::memory_order_acquire)};
         while (true) {
             const auto executionState = current.executionState();
             const auto cancellationState = current.cancellationState();
@@ -473,32 +487,32 @@ namespace shuttle::async {
                 }
                 const bool releasingResult = executionState == ExecutionState::Ready;
                 if (releasingResult) {
-                    m_frameStack->beginResultRelease();
+                    m_node->beginResultRelease();
                 }
-                if (m_frameStack->m_state.compare_exchange_strong(
+                if (m_node->m_state.compare_exchange_strong(
                     current, desired,
                     std::memory_order_seq_cst, std::memory_order_relaxed)) {
                     if (releasingResult) {
-                        m_frameStack->releaseAcquiredResult();
-                        m_frameStack->endResultRelease();
+                        m_node->releaseAcquiredResult();
+                        m_node->endResultRelease();
                     }
                     else if (executionState == ExecutionState::Suspend) {
-                        auto result = m_frameStack->m_pExecutor
-                            ? m_frameStack->m_pExecutor->execute(
-                                m_frameStack->activeCoroutine())
+                        auto result = m_node->m_pExecutor
+                            ? m_node->m_pExecutor->execute(
+                                m_coroutineHandle)
                             : Status{std::unexpected{Error::executor_unavailable}};
                         if (!result.has_value()) {
-                            detail::resumeCoroutine({m_frameStack->activeCoroutine(), m_frameStack});
+                            detail::resumeCoroutine({m_coroutineHandle});
                         }
                     }
                     return true;
                 }
                 if (releasingResult) {
-                    m_frameStack->endResultRelease();
+                    m_node->endResultRelease();
                 }
             }
             else {
-                if (m_frameStack->m_state.compare_exchange_strong(
+                if (m_node->m_state.compare_exchange_strong(
                     current, desired,
                     std::memory_order_seq_cst, std::memory_order_relaxed)) {
                     return cancellationRequested && remainingDepth == 0;

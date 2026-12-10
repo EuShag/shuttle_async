@@ -5,7 +5,7 @@
 #include <cstdint>
 #include <new> // Для корректного hardware_destructive_interference_size
 
-#include <async/detail/coroutine_frame_stack.hpp>
+#include <async/detail/coroutine_node.hpp>
 
 namespace shuttle::async {
     /**
@@ -30,7 +30,6 @@ namespace shuttle::async {
 
         // Буфер выравниваем отдельно
         alignas(64) std::atomic<std::coroutine_handle<>> m_handles[BufferSize];
-        alignas(64) std::atomic<detail::CoroutineFrameStack*> m_stacks[BufferSize];
 
     public:
         /// Creates an empty deque with fixed capacity.
@@ -80,7 +79,6 @@ namespace shuttle::async {
             }
 
             const size_t index = static_cast<size_t>(bottom) & BufferMask;
-            m_stacks[index].store(item.stack, std::memory_order_relaxed);
             m_handles[index].store(item.coroutine, std::memory_order_relaxed);
 
             // release гарантирует, что запись хэндла в буфер завершится ДО того, как обновится _bottom
@@ -105,8 +103,7 @@ namespace shuttle::async {
             if (top <= bottom) {
                 const size_t index = static_cast<size_t>(bottom) & BufferMask;
                 detail::CoroutineWorkItem item{
-                    m_handles[index].load(std::memory_order_relaxed),
-                    m_stacks[index].load(std::memory_order_relaxed)};
+                    m_handles[index].load(std::memory_order_relaxed)};
                 if (top == bottom) {
                     // Последняя задача в очереди: конкурируем за нее с ворами через CAS
                     if (!_top.compare_exchange_strong(
@@ -139,8 +136,7 @@ namespace shuttle::async {
             if (top < bottom) {
                 const size_t index = static_cast<size_t>(top) & BufferMask;
                 detail::CoroutineWorkItem item{
-                    m_handles[index].load(std::memory_order_relaxed),
-                    m_stacks[index].load(std::memory_order_relaxed)};
+                    m_handles[index].load(std::memory_order_relaxed)};
 
                 // Пытаемся атомарно сдвинуть top
                 if (!_top.compare_exchange_strong(

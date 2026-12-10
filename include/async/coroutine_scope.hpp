@@ -9,29 +9,43 @@
 #include <cstdint>
 #include <optional>
 
+#include "concurrentqueue.h"
 #include "i_executor.hpp"
 
 namespace shuttle::async {
 
+    namespace detail {
+        class CoroutineNode;
+    }
+
     class IAsyncRuntime;
     class TaskControlBlockBase;
+    template<typename T>
+    class Task;
 
     class CoroutineScope {
-    protected:
+    public:
+        class JoinAwaitable;
         struct PrivateCtorTag {
             explicit PrivateCtorTag() noexcept = default;
         };
-    public:
-        void createChild(std::optional<CoroutineScope>& childScopeOpt, IAsyncRuntime* asyncRuntimePtr = nullptr) noexcept;
+
+        explicit CoroutineScope(
+            IExecutor& executor,
+            IAsyncRuntime* runtime = nullptr) noexcept
+            : m_runtime(runtime),
+              m_executor(&executor) {}
+
+        template<typename T>
+        [[nodiscard]] Status spawn(Task<T>&& task) noexcept;
+        [[nodiscard]] JoinAwaitable join() noexcept;
 
         // =====================================================================
         // КОНСТРУКТОР, ДЕСТРУКТОР И УПРАВЛЕНИЕ СЧЁТЧИКОМ ДЕТЕЙ
         // =====================================================================
 
-        // Публичный только с закрытым тегом — создать CoroutineScope извне невозможно
         explicit CoroutineScope(
             PrivateCtorTag,
-            CoroutineScope* parentScope = nullptr,
             IAsyncRuntime* runtime = nullptr) noexcept;
 
         ~CoroutineScope() noexcept;
@@ -42,24 +56,38 @@ namespace shuttle::async {
         CoroutineScope& operator=(CoroutineScope&&) = delete;
 
         void attachChild() noexcept;
+        [[nodiscard]] bool tryAttachChild() noexcept;
         void detachChild() noexcept;
 
         [[nodiscard]] uint64_t activeChildren() const noexcept;
         [[nodiscard]] bool isClosed() const noexcept;
         [[nodiscard]] IAsyncRuntime* runtime() const noexcept;
 
+        // Call on the scope's managing thread. Requests cancellation without waiting.
+        void cancelAll() noexcept;
+
         // Кооперативное ожидание завершения всех дочерних задач на текущем потоке
         void joinChildren() noexcept;
 
     private:
         friend class JoinableCoroutineScope;
+        friend class JoinAwaitable;
+
+        void registerJoinWaiter(detail::CoroutineNode* waiter) noexcept;
+        [[nodiscard]] bool closeWhenEmpty() noexcept;
+        void onChildCompleted(TaskControlBlockBase* child) noexcept;
+        static void childCompletionCallback(
+            void* context,
+            TaskControlBlockBase* child) noexcept;
 
         static constexpr uint64_t DEATH_SIGNAL_MASK = 1ULL << 63;
         static constexpr uint64_t CHILD_COUNT_MASK  = ~DEATH_SIGNAL_MASK;
 
         alignas(64) std::atomic_uint64_t m_childCount{0};
-        CoroutineScope* m_parentScope{nullptr};
         IAsyncRuntime* m_runtime{nullptr};
+        IExecutor* m_executor{};
+        std::atomic<detail::CoroutineNode*> m_joinWaiter{};
+        moodycamel::ConcurrentQueue<TaskControlBlockBase*> m_children;
         ScopedJoinToken m_joinToken{};
     };
 
@@ -72,7 +100,7 @@ namespace shuttle::async {
         JoinableCoroutineScope(JoinableCoroutineScope&&) = delete;
         JoinableCoroutineScope& operator=(JoinableCoroutineScope&&) = delete;
 
-        explicit JoinableCoroutineScope(CoroutineScope* parentScope, IAsyncRuntime* asyncRuntimePtr) noexcept;
+        explicit JoinableCoroutineScope(IAsyncRuntime* asyncRuntimePtr) noexcept;
 
         CoroutineScope& operator*() noexcept;
         CoroutineScope* operator->() noexcept;

@@ -9,18 +9,46 @@
 #include <variant>
 
 #include <cstdint>
+#include <limits>
+#include <utility>
+
+#include <async/intrusive_ptr.hpp>
 
 namespace shuttle::async {
 
     class IExecutor;
     class TaskControlBlockBase;
 
-    template <typename T>
-    class ConsumeResultToken;
+    class ConsumeResultToken {
+    public:
+        static constexpr std::uint64_t INVALID_ID =
+            std::numeric_limits<std::uint64_t>::max();
+
+        constexpr ConsumeResultToken() noexcept = default;
+        explicit constexpr ConsumeResultToken(std::uint64_t tokenID) noexcept
+            : m_tokenID{tokenID} {}
+
+        ConsumeResultToken(ConsumeResultToken const&) = delete;
+        ConsumeResultToken& operator=(ConsumeResultToken const&) = delete;
+
+        constexpr ConsumeResultToken(ConsumeResultToken&& other) noexcept
+            : m_tokenID{std::exchange(other.m_tokenID, 0)} {}
+        ConsumeResultToken& operator=(ConsumeResultToken&&) = delete;
+
+        [[nodiscard]] constexpr bool valid() const noexcept {
+            return m_tokenID != INVALID_ID;
+        }
+        [[nodiscard]] constexpr std::uint64_t id() const noexcept {
+            return m_tokenID;
+        }
+
+    private:
+        std::uint64_t m_tokenID{INVALID_ID};
+    };
 
     class StateBuilder;
 
-    class IWaitNodeBase {
+    class IWaitNodeBase : public IntrusiveRefCounted {
     public:
         virtual void notifyClosed() noexcept = 0;
         virtual ~IWaitNodeBase() = default;
@@ -32,21 +60,18 @@ namespace shuttle::async {
         ~IWaitNode() override = default;
     };
 
-    template <typename T>
     class IResultWaitNode : public IWaitNodeBase {
     public:
-        virtual bool tryNotify(ConsumeResultToken<T>&& token) noexcept = 0;
+        virtual bool tryNotify(ConsumeResultToken&& token) noexcept = 0;
         ~IResultWaitNode() override = default;
     };
 
     enum class ExecutionState : uint64_t {
-        Created = 0,
-        Ready = 1,
-        Pending = 2,
-        Suspend = 3,
-        Preempted = 4,
-        Running = 5,
-        Completed = 6
+        Ready = 0,
+        Pending = 1,
+        Suspend = 2,
+        Preempted = 3,
+        Running = 4
     };
 
     enum class CancellationState : uint64_t {
@@ -210,6 +235,11 @@ namespace shuttle::async {
         m_raw = static_cast<uint64_t const&>(builder);
         return *this;
     }
+
+    class CoroutineExecutionState {
+    private:
+        std::atomic_uint64_t m_executionStateAtomic{};
+    };
 
 }
 

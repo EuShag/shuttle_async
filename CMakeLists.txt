@@ -38,6 +38,7 @@ add_library(async STATIC
         src/one_thread_executor.cpp
         src/thread_pool_executor/thread_pool_executor.cpp
         include/async/intrusive_ptr.hpp
+        include/async/new_version_task.hpp
         include/async/task_state.hpp
         include/async/task.hpp
         include/async/coroutine_scope.hpp
@@ -89,7 +90,7 @@ if(ASYNC_BUILD_TESTS)
 
     enable_testing()
     add_executable(async_tests
-                tests/coroutine_frame_stack_test.cpp
+                tests/coroutine_node_test.cpp
             tests/run_blocking_test.cpp
             tests/state_word_test.cpp
                 tests/task_lifecycle_test.cpp

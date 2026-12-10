@@ -43,11 +43,10 @@ namespace shuttle::async {
      * @brief Non-exceptional completion status of an awaited task.
      */
     enum class TaskStatus {
-        cancelled,
-        allocation_failure,
-        nested_run_blocking,
-        timeout,
-        timeout_unavailable
+        cancelled = 0,
+        allocation_failure = 1,
+        timeout = 3,
+        timeout_unavailable = 4
     };
 
     [[nodiscard]] constexpr std::string_view to_string(TaskStatus status) noexcept {
@@ -56,7 +55,6 @@ namespace shuttle::async {
         case TaskStatus::timeout: return "task timed out";
         case TaskStatus::timeout_unavailable: return "timeout unavailable";
         case TaskStatus::allocation_failure: return "allocation failure";
-        case TaskStatus::nested_run_blocking: return "runBlocking cannot be called from a coroutine";
         }
         return "unknown task status";
     }
