@@ -12,7 +12,7 @@
 #include <new>
 
 #include <async/error.hpp>
-#include <async/detail/coroutine_frame_stack.hpp>
+#include <async/detail/coroutine_node.hpp>
 #include "async_result.hpp"
 
 namespace shuttle::async {

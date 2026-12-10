@@ -20,7 +20,8 @@
 #include <variant>
 
 #include "concurrentqueue.h"
-#include "detail/coroutine_frame_stack.hpp"
+#include "coroutine_scope.hpp"
+#include "detail/coroutine_node.hpp"
 #include "detail/wait_node.hpp"
 #include "error.hpp"
 #include "async_runtime.hpp"
@@ -35,7 +36,9 @@ namespace shuttle::async {
     class Task;
 
     template<typename T>
-    [[nodiscard]] std::expected<T, TaskStatus> runBlocking(Task<T>&& task);
+    [[nodiscard]] std::expected<T, TaskStatus> runBlocking(
+        Task<T>&& task,
+        IAsyncRuntime* runtime = nullptr);
 
     template<typename T>
     class UniqueTask;
@@ -92,9 +95,9 @@ namespace shuttle::async {
         }
 
         template<typename Awaiter>
-        class ContextAwareAwaiter {
+        class AwaiterWrapper {
         public:
-            explicit ContextAwareAwaiter(Awaiter awaiter)
+            explicit AwaiterWrapper(Awaiter awaiter)
                 noexcept(std::is_nothrow_constructible_v<Awaiter, Awaiter&&>)
                 : m_awaiter(std::forward<Awaiter>(awaiter)) {}
 
@@ -110,11 +113,9 @@ namespace shuttle::async {
                 using Result = decltype(m_awaiter.await_suspend(coroutine));
                 if constexpr (std::is_void_v<Result>) {
                     m_awaiter.await_suspend(coroutine);
-                    CoroutineFrameStack::clearCurrent();
                 }
                 else if constexpr (std::is_same_v<Result, bool>) {
                     const bool suspended = m_awaiter.await_suspend(coroutine);
-                    if (suspended) CoroutineFrameStack::clearCurrent();
                     return suspended;
                 }
                 else {
@@ -138,13 +139,13 @@ namespace shuttle::async {
         };
 
         template<typename Awaitable>
-        auto makeContextAwareAwaiter(Awaitable&& awaitable) {
+        auto makeAwaiterWrapper(Awaitable&& awaitable) {
             decltype(auto) awaiter = getAwaiter(std::forward<Awaitable>(awaitable));
             using AwaiterType = std::conditional_t<
                 std::is_lvalue_reference_v<decltype(awaiter)>,
                 decltype(awaiter),
                 std::remove_cvref_t<decltype(awaiter)>>;
-            return ContextAwareAwaiter<AwaiterType>{
+            return AwaiterWrapper<AwaiterType>{
                 std::forward<decltype(awaiter)>(awaiter)};
         }
 
@@ -250,18 +251,12 @@ namespace shuttle::async {
         Task() noexcept = default;
         explicit Task(HandleType handle) noexcept : m_owner(handle) {}
         explicit Task(Error error) noexcept : m_owner(error) {}
-        void initCoroutineScope(
-            CoroutineScope& parentScope,
-            IAsyncRuntime* asyncRuntime = nullptr) noexcept {
-            if (m_owner.m_coroHandle) {
-                m_owner.m_coroHandle.promise().initCoroutineScope(parentScope, asyncRuntime);
-            }
-        }
 
         detail::TaskOwner<T> m_owner;
 
         template<typename>
         friend class TaskControlBlock;
+        friend class CoroutineScope;
         template<typename>
         friend class TaskAwaiter;
         template<typename>
@@ -271,7 +266,9 @@ namespace shuttle::async {
         template<typename>
         friend class LaunchBuilder;
         template<typename U>
-        friend std::expected<U, TaskStatus> runBlocking(Task<U>&& task);
+        friend std::expected<U, TaskStatus> runBlocking(
+            Task<U>&& task,
+            IAsyncRuntime* runtime);
     };
 
     template<typename T>
@@ -355,9 +352,9 @@ namespace shuttle::async {
             if (m_owner.m_coroHandle) m_owner.m_coroHandle.promise().tryCancel();
         }
 
-        [[nodiscard]] detail::CoroutineFrameStack* frameStack() const noexcept {
+        [[nodiscard]] detail::CoroutineNode* node() const noexcept {
             return m_owner.m_coroHandle
-                ? m_owner.m_coroHandle.promise().frameStack()
+                ? m_owner.m_coroHandle.promise().node()
                 : nullptr;
         }
 
@@ -563,7 +560,7 @@ namespace shuttle::async {
         [[nodiscard]] bool await_suspend(std::coroutine_handle<Promise>) noexcept {
             if (!m_task.hasHandle()) std::terminate();
             auto& awaitedPromise = m_task.m_owner.m_coroHandle.promise();
-            auto* waiterStack = m_awaitingTask->frameStack();
+            auto* waiterStack = m_awaitingTask->node();
             if (!waiterStack) std::terminate();
             m_waitNode = detail::WaitNode::create(*waiterStack);
             if (!m_waitNode) {
@@ -576,7 +573,7 @@ namespace shuttle::async {
             return m_awaitingTask->trySuspend(
                 [this]() noexcept { return isCompleted(); },
                 [this, &awaitedPromise, &producer](
-                    detail::CoroutineFrameStack*) noexcept {
+                    detail::CoroutineNode*) noexcept {
                     m_waitNode.attachWaitReference();
                     if (!awaitedPromise.tryBeginWaiterRegistration()) {
                         static_cast<void>(producer.tryNotify());
@@ -626,7 +623,7 @@ namespace shuttle::async {
         [[nodiscard]] bool isCompleted() const noexcept {
             const auto handle = m_task.m_owner.m_coroHandle;
             return handle &&
-                StateWord{handle.promise().frameStack()->m_state.load(
+                StateWord{handle.promise().node()->m_state.load(
                     std::memory_order_acquire)}.executionState() ==
                     ExecutionState::Completed;
         }
@@ -657,7 +654,7 @@ namespace shuttle::async {
         [[nodiscard]] bool await_suspend(std::coroutine_handle<Promise>) noexcept {
             if (!m_task.hasHandle()) std::terminate();
             auto& awaitedPromise = m_task.m_owner.m_coroHandle.promise();
-            auto* waiterStack = m_awaitingTask->frameStack();
+            auto* waiterStack = m_awaitingTask->node();
             if (!waiterStack) std::terminate();
             m_waitNode = detail::WaitNode::create(*waiterStack);
             if (!m_waitNode) {
@@ -670,7 +667,7 @@ namespace shuttle::async {
             return m_awaitingTask->trySuspend(
                 [this]() noexcept { return isCompleted(); },
                 [this, &awaitedPromise, &producer](
-                    detail::CoroutineFrameStack*) noexcept {
+                    detail::CoroutineNode*) noexcept {
                     m_waitNode.attachWaitReference();
                     if (!awaitedPromise.tryBeginWaiterRegistration()) {
                         static_cast<void>(producer.tryNotify());
@@ -713,7 +710,7 @@ namespace shuttle::async {
         [[nodiscard]] bool isCompleted() const noexcept {
             const auto handle = m_task.m_owner.m_coroHandle;
             return handle &&
-                StateWord{handle.promise().frameStack()->m_state.load(
+                StateWord{handle.promise().node()->m_state.load(
                     std::memory_order_acquire)}.executionState() ==
                     ExecutionState::Completed;
         }
@@ -811,9 +808,9 @@ namespace shuttle::async {
                     return m_awaiter.await_suspend(coroutine);
                 }
 
-                auto* stack = m_awaitingTask->frameStack();
+                auto* stack = m_awaitingTask->node();
                 if (!stack || !m_executor) std::terminate();
-                stack->m_pExecutor = m_executor;
+                m_awaitingTask->setExecutor(m_executor);
 
                 if (m_awaiter.await_suspend(coroutine)) {
                     return true;
@@ -832,9 +829,9 @@ namespace shuttle::async {
                     return continuation;
                 }
 
-                auto* stack = m_awaitingTask->frameStack();
+                auto* stack = m_awaitingTask->node();
                 if (!stack || !m_executor) std::terminate();
-                stack->m_pExecutor = m_executor;
+                m_awaitingTask->setExecutor(m_executor);
                 if (continuation) {
                     const auto result = m_executor->execute(continuation);
                     if (!result.has_value()) {
@@ -849,9 +846,9 @@ namespace shuttle::async {
                     "Unsupported await_suspend return type");
                 m_awaiter.await_suspend(coroutine);
                 if (m_switchExecutor) {
-                    auto* stack = m_awaitingTask->frameStack();
+                    auto* stack = m_awaitingTask->node();
                     if (!stack || !m_executor) std::terminate();
-                    stack->m_pExecutor = m_executor;
+                    m_awaitingTask->setExecutor(m_executor);
                     const auto result = m_executor->execute(coroutine);
                     if (!result.has_value()) {
                         detail::resumeCoroutine(
@@ -869,16 +866,6 @@ namespace shuttle::async {
 
         [[nodiscard]] decltype(auto) await_resume()
             noexcept(noexcept(m_awaiter.await_resume())) {
-            if (m_switchExecutor) {
-                auto* stack = m_awaitingTask->frameStack();
-                if (stack &&
-                    StateWord{stack->m_state.load(std::memory_order_acquire)}
-                        .executionState() == ExecutionState::Ready) {
-                    if (auto* owner = stack->m_pOwner.load(std::memory_order_acquire)) {
-                        owner->onResumed();
-                    }
-                }
-            }
             return m_awaiter.await_resume();
         }
 
@@ -1080,7 +1067,7 @@ namespace shuttle::async {
         [[nodiscard]] static Result makeFailure(
             bool timedOut,
             Error error) {
-            using ErrorType = typename Result::error_type;
+            using ErrorType = Result::error_type;
             if constexpr (std::is_same_v<ErrorType, TaskStatus>) {
                 return std::unexpected(
                     timedOut
@@ -1156,6 +1143,9 @@ namespace shuttle::async {
             m_awaitingTask->activateSymmetricChild(
                 childPromise, std::coroutine_handle<>::from_address(
                     m_owner.m_coroHandle.address()));
+            childPromise.setExecutor(
+                m_awaitingTask->node()->m_pExecutor);
+            childPromise.setAsyncRuntime(m_awaitingTask->asyncRuntime());
             m_owner.m_coroHandle.promise().m_waitersVar = awaitingCoroutine;
             return m_owner.m_coroHandle;
         }
@@ -1168,6 +1158,9 @@ namespace shuttle::async {
 
             auto& promise = m_owner.m_coroHandle.promise();
             if (m_awaitingTask->isCancelled()) {
+                return std::unexpected{TaskStatus::cancelled};
+            }
+            if (promise.isCancelled()) {
                 return std::unexpected{TaskStatus::cancelled};
             }
             if constexpr (std::is_void_v<T>) {
@@ -1240,7 +1233,6 @@ namespace shuttle::async {
             [[nodiscard]] std::coroutine_handle<> await_suspend(
                 std::coroutine_handle<TaskControlBlock> coroutine) const noexcept {
                 auto& promise = coroutine.promise();
-                promise.m_scopeOpt.reset();
                 const bool drainWaiters = promise.closeWaiterRegistrations();
                 std::coroutine_handle<> continuation = std::noop_coroutine();
                 if (drainWaiters) {
@@ -1276,6 +1268,7 @@ namespace shuttle::async {
                 if (!promise.isChainRoot()) {
                     promise.restoreSymmetricParent();
                 }
+                promise.node()->notifyCompletion();
                 promise.terminateTask();
                 return continuation;
             }
@@ -1283,47 +1276,58 @@ namespace shuttle::async {
             void await_resume() const noexcept {}
         };
 
-        TaskControlBlock() = default;
+        template<typename... TArgs>
+        explicit TaskControlBlock(TArgs&&...) noexcept
+            : TaskControlBlockBase{} {}
 
         template<typename... TArgs>
-        explicit TaskControlBlock(CoroutineScope& parentScope, TArgs&&...) noexcept {
-            this->initCoroutineScope(parentScope);
+        static void* operator new(std::size_t size, TArgs&&...) noexcept {
+            return detail::CoroutineNode::allocateForCoroutine(
+                size, alignof(std::max_align_t));
         }
 
-        template<typename TObject, typename... TArgs>
-        TaskControlBlock(TObject&&, CoroutineScope& parentScope, TArgs&&...) noexcept {
-            this->initCoroutineScope(parentScope);
+        template<typename... TArgs>
+        static void* operator new(
+            std::size_t size,
+            std::align_val_t alignment,
+            TArgs&&...) noexcept {
+            return detail::CoroutineNode::allocateForCoroutine(size, alignment);
         }
 
-        void* operator new(std::size_t size) noexcept {
-            return detail::CoroutineFrameStack::allocateForCoroutine(size);
+        template<typename... TArgs>
+        static void operator delete(void* ptr, TArgs&&...) noexcept {
+            detail::CoroutineNode::deallocateCoroutineFrame(ptr);
         }
 
-        void* operator new(std::size_t size, std::align_val_t alignment) noexcept {
-            return detail::CoroutineFrameStack::allocateForCoroutine(size, alignment);
+        template<typename... TArgs>
+        static void operator delete(
+            void* ptr,
+            std::align_val_t,
+            TArgs&&...) noexcept {
+            detail::CoroutineNode::deallocateCoroutineFrame(ptr);
         }
 
         void operator delete(void* ptr) noexcept {
-            detail::CoroutineFrameStack::deallocateCoroutineFrame(ptr);
+            detail::CoroutineNode::deallocateCoroutineFrame(ptr);
         }
 
         void operator delete(void* ptr, std::size_t) noexcept {
-            detail::CoroutineFrameStack::deallocateCoroutineFrame(ptr);
+            detail::CoroutineNode::deallocateCoroutineFrame(ptr);
         }
 
         void operator delete(void* ptr, std::align_val_t) noexcept {
-            detail::CoroutineFrameStack::deallocateCoroutineFrame(ptr);
+            detail::CoroutineNode::deallocateCoroutineFrame(ptr);
         }
 
         void operator delete(void* ptr, std::size_t, std::align_val_t) noexcept {
-            detail::CoroutineFrameStack::deallocateCoroutineFrame(ptr);
+            detail::CoroutineNode::deallocateCoroutineFrame(ptr);
         }
 
         Task<T> get_return_object() noexcept {
             using HandleType = std::coroutine_handle<TaskControlBlock<T>>;
             const HandleType handle = HandleType::from_promise(*this);
-            this->bindCoroutineFrame(
-                detail::CoroutineFrameStack::stackForFrame(handle.address()),
+            this->bindCoroutineNode(
+                detail::CoroutineNode::nodeForFrame(handle.address()),
                 std::coroutine_handle<>::from_address(handle.address()));
             return Task<T>{handle};
         }
@@ -1342,9 +1346,6 @@ namespace shuttle::async {
 
         template<typename U>
         TaskAwaiter<U> await_transform(Task<U>&& childTask) noexcept {
-            if (this->m_scopeOpt) {
-                childTask.initCoroutineScope(*this->m_scopeOpt, this->m_asyncRuntimePtr);
-            }
             return TaskAwaiter<U>{std::move(childTask), *this};
         }
 
@@ -1366,7 +1367,7 @@ namespace shuttle::async {
                 std::move(builder).takeAwaitable());
             auto resumed = ResumeOnAwaiter<decltype(awaiter)>{
                 std::move(awaiter), executor, *this};
-            return detail::makeContextAwareAwaiter(
+            return detail::makeAwaiterWrapper(
                 TimeoutAwaiter<decltype(resumed)>{
                     std::move(resumed),
                     m_asyncRuntimePtr,
@@ -1376,7 +1377,7 @@ namespace shuttle::async {
 
         template<typename Awaitable>
         auto await_transform(Awaitable&& awaitable) {
-            return detail::makeContextAwareAwaiter(
+            return detail::makeAwaiterWrapper(
                 std::forward<Awaitable>(awaitable));
         }
 
@@ -1396,7 +1397,6 @@ namespace shuttle::async {
         friend class SharedTask;
 
         void complete() noexcept {
-            if (this->m_scopeOpt) this->m_scopeOpt->joinChildren();
             this->onCompleted();
         }
 
@@ -1480,6 +1480,84 @@ namespace shuttle::async {
         }
 
     };
+
+    class CoroutineScope::JoinAwaitable {
+    public:
+        explicit JoinAwaitable(CoroutineScope& scope) noexcept
+            : m_scope(&scope) {}
+
+        [[nodiscard]] bool await_ready() const noexcept {
+            return false;
+        }
+
+        template<typename Promise>
+        [[nodiscard]] bool await_suspend(
+            std::coroutine_handle<Promise> coroutine) noexcept {
+            auto& task = coroutine.promise();
+            return task.trySuspend(
+                [this]() noexcept {
+                    return m_scope->closeWhenEmpty();
+                },
+                [this](detail::CoroutineNode* waiter) noexcept {
+                    m_scope->registerJoinWaiter(waiter);
+                });
+        }
+
+        void await_resume() const noexcept {}
+
+    private:
+        CoroutineScope* m_scope{};
+    };
+
+    inline CoroutineScope::JoinAwaitable CoroutineScope::join() noexcept {
+        return JoinAwaitable{*this};
+    }
+
+    template<typename T>
+    Status CoroutineScope::spawn(Task<T>&& task) noexcept {
+        if (m_executor == nullptr) {
+            return std::unexpected(Error::executor_unavailable);
+        }
+        auto handle = task.m_owner.m_coroHandle;
+        if (!handle) {
+            return std::unexpected(task.m_owner.error() == Error::allocation_failure
+                ? Error::allocation_failure
+                : Error::invalid_coroutine_handle);
+        }
+
+        auto& promise = handle.promise();
+        if (!promise.tryAcquireReference()) {
+            return std::unexpected(Error::invalid_coroutine_handle);
+        }
+        if (!promise.tryAcquireTask()) {
+            promise.releaseReference();
+            return std::unexpected(Error::invalid_coroutine_handle);
+        }
+        if (!tryAttachChild()) {
+            promise.releaseTaskWithoutCancellation();
+            promise.releaseReference();
+            return std::unexpected(Error::invalid_argument);
+        }
+        if (!m_children.enqueue(static_cast<TaskControlBlockBase*>(&promise))) {
+            detachChild();
+            promise.releaseTaskWithoutCancellation();
+            promise.releaseReference();
+            return std::unexpected(Error::queue_enqueue_failed);
+        }
+
+        promise.setExecutor(m_executor);
+        promise.setAsyncRuntime(m_runtime);
+        promise.setCompletionCallback(this, &CoroutineScope::childCompletionCallback);
+        task.m_owner.detach();
+
+        const Status scheduled = m_executor->execute(handle);
+        if (!scheduled) {
+            detail::resumeCoroutine(
+                detail::makeCoroutineWorkItem(
+                    std::coroutine_handle<>::from_address(handle.address())));
+        }
+        return {};
+    }
 
     template<typename T>
     void TaskReturnValue<T>::return_value(T&& value) {

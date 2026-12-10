@@ -3,29 +3,41 @@
 //
 
 #include "async/coroutine_scope.hpp"
+#include "async/task_control_block_base.hpp"
+
+#include <exception>
+#include <utility>
 
 namespace shuttle::async {
-    void CoroutineScope::createChild(std::optional<CoroutineScope> &childScopeOpt, IAsyncRuntime* asyncRuntimePtr) noexcept {
-        attachChild();
-        childScopeOpt.emplace(PrivateCtorTag{}, this, asyncRuntimePtr ? asyncRuntimePtr : this->m_runtime);
-    }
-
-    CoroutineScope::CoroutineScope(PrivateCtorTag, CoroutineScope *parentScope, IAsyncRuntime *runtime) noexcept: m_parentScope{parentScope},
-                                                                                                                  m_runtime{runtime} {}
+    CoroutineScope::CoroutineScope(
+        PrivateCtorTag,
+        IAsyncRuntime* runtime) noexcept
+        : m_runtime{runtime} {}
 
     CoroutineScope::~CoroutineScope() noexcept {
-        assert((m_childCount.load(std::memory_order_acquire) & CHILD_COUNT_MASK) == 0 &&
-            "CoroutineScope destroyed while child tasks are still active!");
-        if (m_parentScope != nullptr) {
-            m_parentScope->detachChild();
+        if (activeChildren() != 0) std::terminate();
+        TaskControlBlockBase* child = nullptr;
+        while (m_children.try_dequeue(child)) {
+            child->releaseReference();
         }
     }
 
     void CoroutineScope::attachChild() noexcept {
-        [[maybe_unused]] const uint64_t prev =
-                m_childCount.fetch_add(1, std::memory_order_acq_rel);
-        assert((prev & DEATH_SIGNAL_MASK) == 0 &&
-            "Cannot attach child task to a closing or closed CoroutineScope");
+        if (!tryAttachChild()) std::terminate();
+    }
+
+    bool CoroutineScope::tryAttachChild() noexcept {
+        uint64_t current = m_childCount.load(std::memory_order_acquire);
+        while (true) {
+            if ((current & DEATH_SIGNAL_MASK) != 0) {
+                return false;
+            }
+            if (m_childCount.compare_exchange_weak(
+                current, current + 1,
+                std::memory_order_acq_rel, std::memory_order_acquire)) {
+                return true;
+            }
+        }
     }
 
     void CoroutineScope::detachChild() noexcept {
@@ -34,8 +46,11 @@ namespace shuttle::async {
             "detachChild() called when active child count is already 0");
 
         if (prev == (DEATH_SIGNAL_MASK | 1ULL)) {
-            assert(m_joinToken && "DEATH_SIGNAL set without valid ScopedJoinToken");
-            m_joinToken->wake();
+            if (m_joinToken) m_joinToken->wake();
+            if (auto* const waiter = m_joinWaiter.exchange(
+                    nullptr, std::memory_order_acq_rel)) {
+                waiter->resumeAndReleaseReference();
+            }
         }
     }
 
@@ -49,6 +64,59 @@ namespace shuttle::async {
 
     IAsyncRuntime * CoroutineScope::runtime() const noexcept {
         return m_runtime;
+    }
+
+    bool CoroutineScope::closeWhenEmpty() noexcept {
+        uint64_t current = m_childCount.load(std::memory_order_acquire);
+        while ((current & CHILD_COUNT_MASK) == 0) {
+            if ((current & DEATH_SIGNAL_MASK) != 0) return true;
+            if (m_childCount.compare_exchange_weak(
+                current, current | DEATH_SIGNAL_MASK,
+                std::memory_order_acq_rel, std::memory_order_acquire)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    void CoroutineScope::registerJoinWaiter(
+        detail::CoroutineNode* waiter) noexcept {
+        detail::CoroutineNode* expected = nullptr;
+        if (!m_joinWaiter.compare_exchange_strong(
+            expected, waiter,
+            std::memory_order_release, std::memory_order_relaxed)) {
+            std::terminate();
+        }
+
+        const uint64_t previous = m_childCount.fetch_or(
+            DEATH_SIGNAL_MASK, std::memory_order_acq_rel);
+        if ((previous & CHILD_COUNT_MASK) == 0) {
+            if (auto* const registered = m_joinWaiter.exchange(
+                    nullptr, std::memory_order_acq_rel)) {
+                registered->resumeAndReleaseReference();
+            }
+        }
+    }
+
+    void CoroutineScope::onChildCompleted(TaskControlBlockBase* child) noexcept {
+        detachChild();
+        child->releaseTaskWithoutCancellation();
+    }
+
+    void CoroutineScope::childCompletionCallback(
+        void* context,
+        TaskControlBlockBase* child) noexcept {
+        static_cast<CoroutineScope*>(context)->onChildCompleted(child);
+    }
+
+    void CoroutineScope::cancelAll() noexcept {
+        const std::size_t childCount = m_children.size_approx();
+        for (std::size_t i = 0; i < childCount; ++i) {
+            TaskControlBlockBase* child = nullptr;
+            if (!m_children.try_dequeue(child)) continue;
+            child->tryCancel();
+            if (!m_children.enqueue(child)) std::terminate();
+        }
     }
 
     void CoroutineScope::joinChildren() noexcept {
@@ -79,13 +147,9 @@ namespace shuttle::async {
         m_scopeOpt->joinChildren();
     }
 
-    JoinableCoroutineScope::JoinableCoroutineScope(CoroutineScope *parentScope, IAsyncRuntime* asyncRuntimePtr = nullptr) noexcept {
-        if (parentScope) {
-            parentScope->createChild(m_scopeOpt, asyncRuntimePtr);
-        }
-        else {
-            m_scopeOpt.emplace(CoroutineScope::PrivateCtorTag{}, nullptr, asyncRuntimePtr);
-        }
+    JoinableCoroutineScope::JoinableCoroutineScope(
+        IAsyncRuntime* asyncRuntimePtr) noexcept {
+        m_scopeOpt.emplace(CoroutineScope::PrivateCtorTag{}, asyncRuntimePtr);
     }
 
     CoroutineScope& JoinableCoroutineScope::operator*() noexcept {

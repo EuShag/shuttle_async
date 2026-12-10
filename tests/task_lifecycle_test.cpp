@@ -30,7 +30,7 @@ namespace {
                 ? promise->enterCleanupSection()
                 : promise->enterNonCancellableSection();
             shuttle::async::StateWord enteredState{
-                promise->frameStack()->m_state.load(std::memory_order_acquire)};
+                promise->node()->m_state.load(std::memory_order_acquire)};
             snapshot->enteredState = enteredState.cancellationState();
             snapshot->enteredDepth = enteredState.cancellationDepth();
 
@@ -39,7 +39,7 @@ namespace {
                 : promise->leaveNonCancellableSection();
             snapshot->exited = !cancellationRequested;
             shuttle::async::StateWord exitedState{
-                promise->frameStack()->m_state.load(std::memory_order_acquire)};
+                promise->node()->m_state.load(std::memory_order_acquire)};
             snapshot->exitedState = exitedState.cancellationState();
             snapshot->exitedDepth = exitedState.cancellationDepth();
             return false;
@@ -48,14 +48,16 @@ namespace {
         void await_resume() const noexcept {}
     };
 
-    shuttle::async::Task<SectionSnapshot> exerciseSection(bool cleanup) {
+    shuttle::async::Task<SectionSnapshot> exerciseSection(
+        bool cleanup) {
         SectionSnapshot snapshot{};
         co_await CancellationSectionAwaitable{&snapshot, cleanup};
         co_return snapshot;
     }
 
     TEST(TaskLifecycleTest, NonCancellableSectionRestoresActiveState) {
-        auto result = shuttle::async::runBlocking(exerciseSection(false));
+        auto result = shuttle::async::runBlocking(
+            exerciseSection(false));
 
         ASSERT_TRUE(result.has_value());
         EXPECT_TRUE(result->entered);
@@ -67,7 +69,8 @@ namespace {
     }
 
     TEST(TaskLifecycleTest, CleanupSectionRestoresActiveState) {
-        auto result = shuttle::async::runBlocking(exerciseSection(true));
+        auto result = shuttle::async::runBlocking(
+            exerciseSection(true));
 
         ASSERT_TRUE(result.has_value());
         EXPECT_TRUE(result->entered);

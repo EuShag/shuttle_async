@@ -49,15 +49,16 @@ namespace {
         } completion;
 
         shuttle::async::UniqueTask<int> task{
-            shuttle::async::LaunchBuilder<int>{taskForExecutor()}};
-        auto* const stack = task.frameStack();
-        ASSERT_NE(stack, nullptr);
+            shuttle::async::LaunchBuilder<int>{
+                taskForExecutor()}};
+        auto* const node = task.node();
+        ASSERT_NE(node, nullptr);
 
         OneThreadExecutor executor;
         ASSERT_TRUE(executor.start().has_value());
-        stack->setCompletionCallback(
+        node->setCompletionCallback(
             &completion,
-            [](void* context) noexcept {
+            [](void* context, shuttle::async::TaskControlBlockBase*) noexcept {
                 auto& signal = *static_cast<CompletionSignal*>(context);
                 {
                     std::lock_guard lock{signal.mutex};
@@ -65,9 +66,9 @@ namespace {
                 }
                 signal.condition.notify_one();
             });
-        stack->m_pExecutor = &executor;
+        node->m_pExecutor = &executor;
 
-        ASSERT_TRUE(executor.execute(stack->activeCoroutine()).has_value());
+        ASSERT_TRUE(executor.execute(node->activeCoroutine()).has_value());
         {
             std::unique_lock lock{completion.mutex};
             ASSERT_TRUE(completion.condition.wait_for(
@@ -78,7 +79,7 @@ namespace {
 
         EXPECT_EQ(
             shuttle::async::StateWord{
-                stack->m_state.load(std::memory_order_acquire)}
+                node->m_state.load(std::memory_order_acquire)}
                 .executionState(),
             shuttle::async::ExecutionState::Completed);
     }

@@ -10,16 +10,18 @@ namespace {
 
     TEST(TaskOwnershipTest, UniqueTaskOwnsCoroutineFrame) {
         shuttle::async::UniqueTask<int> unique{
-            shuttle::async::LaunchBuilder<int>{produceValue()}};
+            shuttle::async::LaunchBuilder<int>{
+                produceValue()}};
 
         EXPECT_TRUE(unique.hasHandle());
-        EXPECT_NE(unique.frameStack(), nullptr);
+        EXPECT_NE(unique.node(), nullptr);
     }
 
     TEST(TaskOwnershipTest, PromotionToSharedTaskPreservesFrame) {
         shuttle::async::UniqueTask<int> unique{
-            shuttle::async::LaunchBuilder<int>{produceValue()}};
-        ASSERT_NE(unique.frameStack(), nullptr);
+            shuttle::async::LaunchBuilder<int>{
+                produceValue()}};
+        ASSERT_NE(unique.node(), nullptr);
 
         auto shared = std::move(unique).makeShared();
 
@@ -33,7 +35,8 @@ namespace {
 
     TEST(TaskOwnershipTest, CancellingCreatedUniqueTaskIsSafe) {
         shuttle::async::UniqueTask<int> unique{
-            shuttle::async::LaunchBuilder<int>{produceValue()}};
+            shuttle::async::LaunchBuilder<int>{
+                produceValue()}};
 
         ASSERT_TRUE(unique.hasHandle());
         unique.cancel();

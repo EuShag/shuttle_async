@@ -11,7 +11,7 @@ namespace {
     using shuttle::async::StateWord;
 
     TEST(StateWordTest, BuilderSetsIndependentFields) {
-        StateWord state{ExecutionState::Created};
+        StateWord state{ExecutionState::Running};
 
         state = state.with()
             .setExecutionState(ExecutionState::Suspend)

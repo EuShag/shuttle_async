@@ -171,7 +171,6 @@ namespace {
     }
 
     shuttle::async::Task<std::expected<int, shuttle::async::TaskStatus>> timeoutValue(
-            shuttle::async::CoroutineScope&,
             shuttle::async::AsyncRuntime& runtime,
             std::chrono::milliseconds operationDuration,
             std::chrono::milliseconds timeoutDuration) {
@@ -182,7 +181,6 @@ namespace {
 
     shuttle::async::Task<std::expected<void,
             shuttle::async::RuntimeResultCode>> timeoutDelay(
-            shuttle::async::CoroutineScope&,
             shuttle::async::AsyncRuntime& runtime,
             std::chrono::milliseconds operationDuration,
             std::chrono::milliseconds timeoutDuration) {
@@ -193,7 +191,6 @@ namespace {
 
     shuttle::async::Task<std::expected<void,
             shuttle::async::RuntimeResultCode>> timeoutEvent(
-            shuttle::async::CoroutineScope&,
             shuttle::async::AsyncRuntime& runtime,
             shuttle::async::IEvent const& event,
             std::chrono::milliseconds timeoutDuration) {
@@ -240,19 +237,18 @@ namespace {
             event->signal();
         }};
         auto waitResult = shuttle::async::runBlocking(
-            awaitDelay(std::move(wait)));
+            awaitDelay(std::move(wait)), runtime.getRuntime());
         signaler.join();
         ASSERT_TRUE(waitResult.has_value());
         EXPECT_TRUE(waitResult->has_value());
 
-        shuttle::async::JoinableCoroutineScope scope{
-            nullptr, runtime.getRuntime()};
         EventStub unsignaledEvent;
-        auto timedOut = shuttle::async::runBlocking(timeoutEvent(
-            *scope,
-            runtime,
-            unsignaledEvent,
-            std::chrono::milliseconds{5}));
+        auto timedOut = shuttle::async::runBlocking(
+            timeoutEvent(
+                runtime,
+                unsignaledEvent,
+                std::chrono::milliseconds{5}),
+            runtime.getRuntime());
         ASSERT_TRUE(timedOut.has_value());
         ASSERT_FALSE(timedOut->has_value());
         EXPECT_EQ(
@@ -320,8 +316,10 @@ namespace {
         EXPECT_NE(probe.threadId, std::this_thread::get_id());
 
         auto delayed = shuttle::async::runBlocking(
-            awaitDelay(shuttle::async::delay(
-                runtime, std::chrono::milliseconds{2})));
+            awaitDelay(
+                shuttle::async::delay(
+                runtime, std::chrono::milliseconds{2})),
+            runtime.getRuntime());
         ASSERT_TRUE(delayed.has_value());
         EXPECT_TRUE(delayed->has_value());
         EXPECT_TRUE(runtime.shutdown());
@@ -348,7 +346,7 @@ namespace {
         ASSERT_TRUE(runtime.shutdown());
 
         auto result = shuttle::async::runBlocking(
-            awaitDelay(std::move(pendingDelay)));
+            awaitDelay(std::move(pendingDelay)), runtime.getRuntime());
         ASSERT_TRUE(result.has_value());
         ASSERT_FALSE(result->has_value());
         EXPECT_EQ(
@@ -371,7 +369,7 @@ namespace {
         ASSERT_TRUE(runtime.shutdown());
 
         auto result = shuttle::async::runBlocking(
-            awaitDelay(std::move(pendingWait)));
+            awaitDelay(std::move(pendingWait)), runtime.getRuntime());
         ASSERT_TRUE(result.has_value());
         ASSERT_FALSE(result->has_value());
         EXPECT_EQ(
@@ -386,30 +384,31 @@ namespace {
                 mainExecutor, &recordCompletion, 1);
         ASSERT_TRUE(runtimeResult.has_value());
         auto runtime = std::move(*runtimeResult);
-        shuttle::async::JoinableCoroutineScope scope{
-            nullptr, runtime.getRuntime()};
-        auto timedOut = shuttle::async::runBlocking(timeoutValue(
-            *scope,
-            runtime,
-            std::chrono::milliseconds{30},
-            std::chrono::milliseconds{1}));
+        auto timedOut = shuttle::async::runBlocking(
+            timeoutValue(
+                runtime,
+                std::chrono::milliseconds{30},
+                std::chrono::milliseconds{1}),
+            runtime.getRuntime());
         ASSERT_TRUE(timedOut.has_value());
         ASSERT_FALSE(timedOut->has_value());
         EXPECT_EQ(timedOut->error(), shuttle::async::TaskStatus::timeout);
 
-        auto completed = shuttle::async::runBlocking(timeoutValue(
-            *scope,
-            runtime,
-            std::chrono::milliseconds{1},
-            std::chrono::milliseconds{100}));
+        auto completed = shuttle::async::runBlocking(
+            timeoutValue(
+                runtime,
+                std::chrono::milliseconds{1},
+                std::chrono::milliseconds{100}),
+            runtime.getRuntime());
         ASSERT_TRUE(completed.has_value());
         ASSERT_TRUE(completed->has_value());
         EXPECT_EQ(completed->value(), 42);
-        auto ioTimedOut = shuttle::async::runBlocking(timeoutDelay(
-            *scope,
-            runtime,
-            std::chrono::milliseconds{20},
-            std::chrono::milliseconds{1}));
+        auto ioTimedOut = shuttle::async::runBlocking(
+            timeoutDelay(
+                runtime,
+                std::chrono::milliseconds{20},
+                std::chrono::milliseconds{1}),
+            runtime.getRuntime());
         ASSERT_TRUE(ioTimedOut.has_value());
         ASSERT_FALSE(ioTimedOut->has_value());
         EXPECT_EQ(
@@ -460,13 +459,14 @@ namespace {
             auto file = std::move(*fileResult);
 
             auto written = shuttle::async::runBlocking(
-                writeFile(file, "IOCP file", 9));
+                writeFile(file, "IOCP file", 9), runtime.getRuntime());
             ASSERT_TRUE(written.has_value());
             ASSERT_TRUE(written->has_value())
                 << static_cast<std::int64_t>(written->error());
             EXPECT_EQ(**written, 9u);
 
-            auto contents = shuttle::async::runBlocking(readFile(file, 32));
+            auto contents = shuttle::async::runBlocking(
+                readFile(file, 32), runtime.getRuntime());
             ASSERT_TRUE(contents.has_value());
             ASSERT_TRUE(contents->has_value());
             EXPECT_EQ(**contents, "IOCP file");
@@ -482,7 +482,7 @@ namespace {
             ASSERT_TRUE(pendingRead.has_value());
             EXPECT_TRUE(runtime.shutdown());
             auto pendingResult = shuttle::async::runBlocking(
-                awaitIoTask(std::move(*pendingRead)));
+                awaitIoTask(std::move(*pendingRead)), runtime.getRuntime());
             ASSERT_TRUE(pendingResult.has_value());
             if (pendingResult->has_value()) {
                 EXPECT_EQ(pendingResult->value(), 1u);
