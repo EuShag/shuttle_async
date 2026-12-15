@@ -54,24 +54,21 @@ namespace shuttle::async {
         virtual ~IWaitNodeBase() = default;
     };
 
-    class IWaitNode : public IWaitNodeBase {
-    public:
-        virtual bool tryNotify() noexcept = 0;
-        ~IWaitNode() override = default;
-    };
-
     class IResultWaitNode : public IWaitNodeBase {
     public:
         virtual bool tryNotify(ConsumeResultToken&& token) noexcept = 0;
         ~IResultWaitNode() override = default;
     };
 
+    /**
+     * @brief Состояния выполнения корутины
+     */
     enum class ExecutionState : uint64_t {
-        Ready = 0,
-        Pending = 1,
-        Suspend = 2,
-        Preempted = 3,
-        Running = 4
+        Ready = 0,     // Корутина готова возобновиться. От состояния Running её отделяет handle.resume()
+        Pending = 1,   // Корутина успешно перешла в состояние, когда в продюсер можно передать нodу ожидания
+        Suspend = 2,   // Корутина смогла изменить состояние на уснуть. Теперь она может спокойно уснуть
+        Preempted = 3 // Корутина в точке приостановки, но не успела приостановиться.
+                       // Поэтому await_suspend переведёт это состояние в Ready, если это было предыдущее состояние
     };
 
     enum class CancellationState : uint64_t {
@@ -166,6 +163,21 @@ namespace shuttle::async {
         [[nodiscard]] constexpr uint64_t cancellationDepth() const noexcept {
             return detail::getCancellationDepth(m_raw);
         }
+
+        [[nodiscard]] static constexpr uint64_t epoch(uint64_t raw) {
+            return detail::getEpoch(raw);
+        }
+
+        [[nodiscard]] static constexpr ExecutionState executionState(uint64_t raw) {
+            return static_cast<ExecutionState>(detail::getExecutionState(raw));
+        }
+        [[nodiscard]] static constexpr CancellationState cancellationState(uint64_t raw) {
+            return static_cast<CancellationState>(detail::getCancellationState(raw));
+        }
+        [[nodiscard]] static constexpr uint64_t cancellationDepth(uint64_t raw) {
+            return detail::getCancellationDepth(raw);
+        }
+
         [[nodiscard]] constexpr StateBuilder with() const noexcept;
 
         constexpr StateWord& operator=(uint64_t raw) noexcept {
@@ -235,11 +247,6 @@ namespace shuttle::async {
         m_raw = static_cast<uint64_t const&>(builder);
         return *this;
     }
-
-    class CoroutineExecutionState {
-    private:
-        std::atomic_uint64_t m_executionStateAtomic{};
-    };
 
 }
 

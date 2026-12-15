@@ -36,7 +36,7 @@ namespace shuttle::async {
         CoroutineWorkStealingQueue<> m_queue{};
 
         /// Queue of service continuation tasks.
-        moodycamel::ConcurrentQueue<detail::CoroutineWorkItem> m_serviceQueue;
+        moodycamel::ConcurrentQueue<std::coroutine_handle<>> m_serviceQueue;
         /// Consumer token for the service queue, created on the worker.
         std::optional<moodycamel::ConsumerToken> m_serviceQueueConsumerToken;
         /// Consumer token for the shared incoming queue.
@@ -45,7 +45,7 @@ namespace shuttle::async {
         /// Approximate number of items in the service queue.
         alignas(64) std::atomic<uint64_t> m_serviceQueueSize{ 0 };
 
-        class WorkerExecutor final : public IThreadPinnedExecutor {
+        class WorkerExecutor final : public IExecutor {
         public:
             WorkerExecutor() = default;
 
@@ -54,23 +54,6 @@ namespace shuttle::async {
 
             [[nodiscard]] Status execute(
                 std::coroutine_handle<> coro) noexcept override;
-
-            [[nodiscard]] bool createJoinToken(ScopedJoinToken& storage) noexcept override;
-
-        private:
-            class WorkerJoinToken final : public IJoinToken {
-            public:
-                explicit WorkerJoinToken(WorkerExecutor& exec) noexcept
-                    : m_exec{exec} {}
-
-                void wait() noexcept override;
-
-                void wake() noexcept override;
-
-            private:
-                WorkerExecutor& m_exec;          // 8 байт
-                std::atomic_bool m_woken{false}; // 1 байт (итого 16 байт <= 32 байт)
-            };
 
             WorkerContext* workerContext{nullptr};
             ThreadPoolExecutor* threadPoolExecutor{nullptr};
@@ -161,7 +144,7 @@ namespace shuttle::async {
             size_t numWorkers,
             std::vector<std::jthread, MiAllocator<std::jthread>> && threads,
             std::vector<WorkerContext, MiAllocator<WorkerContext>> && workers,
-            moodycamel::ConcurrentQueue<detail::CoroutineWorkItem>&& incomingQueue,
+            moodycamel::ConcurrentQueue<std::coroutine_handle<>>&& incomingQueue,
             WorkerCrashCallback&& callback) noexcept :
         m_incomingQueue {std::move(incomingQueue)},
         m_threads{std::move(threads)},
@@ -183,13 +166,13 @@ namespace shuttle::async {
         /// Entry point for the owned worker-thread loop.
         void workerLoop(size_t id) noexcept;
 
-        detail::CoroutineWorkItem dequeueTask(WorkerContext *ctx);
+        std::coroutine_handle<> dequeueTask(WorkerContext *ctx);
 
         template<class StopPred>
         void runWorkerLoop(WorkerContext *ctx, StopPred &&shouldStop) noexcept;
 
         /// MPMC queue for external tasks and local-deque overflow.
-        moodycamel::ConcurrentQueue<detail::CoroutineWorkItem> m_incomingQueue;
+        moodycamel::ConcurrentQueue<std::coroutine_handle<>> m_incomingQueue;
         /// Approximate count of incoming items before dequeue.
         alignas(64) std::atomic<uint64_t> m_incomingCount{ 0 };
         /// Number of workers preparing to wait or already waiting for work.

@@ -12,9 +12,7 @@ namespace shuttle::async {
     template <typename T>
     class IntrusivePtr;
 
-    template <typename T>
-    class IntrusiveStrongRef;
-
+    template<typename T>
     class IntrusiveRefCounted {
         static constexpr std::uint32_t DELETED_BIT = std::uint32_t{1} << 31;
         static constexpr std::uint32_t COUNTER_MASK = ~DELETED_BIT;
@@ -25,11 +23,11 @@ namespace shuttle::async {
         IntrusiveRefCounted& operator=(IntrusiveRefCounted const&) = delete;
 
     protected:
-        virtual ~IntrusiveRefCounted() = default;
+        ~IntrusiveRefCounted() = default;
 
         /// Override to destroy the object and return its storage to a pool.
-        virtual void destroySelf() noexcept {
-            delete this;
+        void destroySelf() noexcept {
+            delete static_cast<T*>(this);
         }
 
     private:
@@ -128,16 +126,17 @@ namespace shuttle::async {
             }
         }
 
-        [[nodiscard]] T* get() const noexcept { return m_object; }
-        [[nodiscard]] T& operator*() const noexcept { return *m_object; }
-        [[nodiscard]] T* operator->() const noexcept { return m_object; }
+        [[nodiscard]] T* get() const noexcept { return static_cast<T*>(m_object); }
+        [[nodiscard]] T& operator*() const noexcept { return static_cast<T&>(*m_object); }
+        [[nodiscard]] T* operator->() const noexcept { return static_cast<T*>(m_object); }
         [[nodiscard]] explicit operator bool() const noexcept {
             return m_object != nullptr;
         }
+        
 
-        [[nodiscard]] std::optional<IntrusiveStrongRef<T>> tryClone() const noexcept {
+        [[nodiscard]] std::optional<IntrusiveStrongRef> tryClone() const noexcept {
             if (m_object && m_object->tryCloneStrongRef()) {
-                return IntrusiveStrongRef<T>{m_object};
+                return IntrusiveStrongRef{m_object};
             }
             return std::nullopt;
         }
@@ -151,7 +150,7 @@ namespace shuttle::async {
         explicit IntrusiveStrongRef(T* object) noexcept
             : m_object{object} {}
 
-        T* m_object{nullptr};
+        IntrusiveRefCounted<T>* m_object{nullptr};
     };
 
     template <typename T>
@@ -161,7 +160,7 @@ namespace shuttle::async {
 
         template <typename U = T, typename... Args>
             requires std::derived_from<U, T>
-                && std::derived_from<U, IntrusiveRefCounted>
+                && std::derived_from<U, IntrusiveRefCounted<T>>
         [[nodiscard]] static IntrusivePtr make(Args&&... args) {
             return IntrusivePtr{new U(std::forward<Args>(args)...)};
         }
@@ -209,10 +208,10 @@ namespace shuttle::async {
             return std::nullopt;
         }
 
-        [[nodiscard]] T* get() noexcept { return m_object; }
-        [[nodiscard]] T const* get() const noexcept { return m_object; }
-        [[nodiscard]] T& operator*() const noexcept { return *m_object; }
-        [[nodiscard]] T* operator->() const noexcept { return m_object; }
+        [[nodiscard]] T* get() noexcept { return static_cast<T*>(m_object); }
+        [[nodiscard]] T const* get() const noexcept { return static_cast<T const*>(m_object); }
+        [[nodiscard]] T& operator*() const noexcept { return *static_cast<T*>(m_object); }
+        [[nodiscard]] T* operator->() const noexcept { return static_cast<T*>(m_object); }
         [[nodiscard]] explicit operator bool() const noexcept {
             return m_object != nullptr;
         }
@@ -224,7 +223,7 @@ namespace shuttle::async {
         explicit IntrusivePtr(T* object) noexcept
             : m_object{object} {}
 
-        T* m_object{nullptr};
+        IntrusiveRefCounted<T>* m_object{nullptr};
     };
 
 } // namespace shuttle::async

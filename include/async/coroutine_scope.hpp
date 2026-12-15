@@ -85,10 +85,8 @@ namespace shuttle::async {
 
         alignas(64) std::atomic_uint64_t m_childCount{0};
         IAsyncRuntime* m_runtime{nullptr};
-        IExecutor* m_executor{};
         std::atomic<detail::CoroutineNode*> m_joinWaiter{};
         moodycamel::ConcurrentQueue<TaskControlBlockBase*> m_children;
-        ScopedJoinToken m_joinToken{};
     };
 
     class JoinableCoroutineScope {

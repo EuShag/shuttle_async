@@ -15,25 +15,90 @@
 
 namespace shuttle::async {
 
-    template<typename Provider>
-    concept SharedTaskResultProvider = requires(
-        Provider const& provider,
-        Provider& mutableProvider,
-        IWaitNode* waiter) {
-        { provider.isReady() } -> std::convertible_to<bool>;
-        mutableProvider.addWaiter(waiter);
-        mutableProvider.takeResult();
+    struct ContinuationContext {
+        IExecutor* executor{};
+        std::coroutine_handle<> coroutine{};
     };
 
     template<typename Provider>
-    concept ExclusiveTaskResultProvider = requires(
+    concept TaskResultProvider = requires(
+        Provider const& constProvider,
         Provider& provider,
-        IWaitNode* waiter,
+        IntrusivePtr<IWaitNode> waiter,
         ConsumeResultToken&& token) {
-        { provider.tryAcquireResult() } -> std::same_as<std::optional<ConsumeResultToken>>;
-        provider.addWaiter(waiter);
-        provider.releaseResult(std::move(token));
+        // 1. Лёгкая проверка для 3-го цикла (без захвата и побочных эффектов)
+        { constProvider.hasResult() } -> std::convertible_to<bool>;
+
+        // 2. Атомарный захват права на результат (для Push/Shared возвращает валидный фиктивный токен)
+        { provider.tryAcquireResult() } -> std::same_as<ConsumeResultToken>;
+
+        // 3. Постановка интрузивной нodы в очередь ожидания продюсера
+        { provider.addWaiter(std::move(waiter)) } noexcept;
+
+        // 4. Штатное извлечение результата в await_resume
         provider.takeResult(std::move(token));
+
+        // 5. Уничтожение значения / освобождение слота при отмене или разрушении авайтера
+        { provider.releaseResult(std::move(token)) } noexcept;
+    };
+
+    template<TaskResultProvider Provider>
+    using ProviderResult_t = decltype(std::declval<Provider&>().takeResult(std::declval<ConsumeResultToken&&>()));
+
+    template<TaskResultProvider Provider>
+    class AcquiredResult {
+    public:
+        constexpr AcquiredResult() noexcept = default;
+
+        constexpr AcquiredResult(Provider& provider, ConsumeResultToken&& token) noexcept
+            : m_provider{token.valid() ? &provider : nullptr}
+        , m_token{std::move(token)} {}
+
+        AcquiredResult(AcquiredResult const&) = delete;
+        AcquiredResult& operator=(AcquiredResult const&) = delete;
+
+        constexpr AcquiredResult(AcquiredResult&& other) noexcept
+            : m_provider{std::exchange(other.m_provider, nullptr)}
+        , m_token{std::move(other.m_token)} {}
+
+        constexpr AcquiredResult& operator=(AcquiredResult&& other) noexcept {
+            if (this != &other) {
+                reset();
+                m_provider = std::exchange(other.m_provider, nullptr);
+                m_token = std::move(other.m_token);
+            }
+            return *this;
+        }
+
+        ~AcquiredResult() {
+            reset();
+        }
+
+        [[nodiscard]] constexpr bool valid() const noexcept {
+            return m_provider != nullptr && m_token.valid();
+        }
+
+        [[nodiscard]] explicit constexpr operator bool() const noexcept {
+            return valid();
+        }
+
+        // Штатное извлечение результата в await_resume (отключает вызов releaseResult в деструкторе)
+        [[nodiscard]] decltype(auto) take() {
+            auto* provider = std::exchange(m_provider, nullptr);
+            return provider->takeResult(std::move(m_token));
+        }
+
+        // Принудительное освобождение (можно вызвать явно при отмене или сработает в ~AcquiredResult)
+        void reset() noexcept {
+            if (m_provider && m_token.valid()) {
+                auto* provider = std::exchange(m_provider, nullptr);
+                provider->releaseResult(std::move(m_token));
+            }
+        }
+
+    private:
+        Provider* m_provider{nullptr};
+        ConsumeResultToken m_token{};
     };
 
     template<typename T>

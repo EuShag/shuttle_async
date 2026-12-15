@@ -23,7 +23,7 @@ namespace shuttle::async {
      * that may use it. Destroying the executor on its own worker thread is
      * forbidden: the implementation calls `terminate`.
      */
-    class OneThreadExecutor final : public IThreadPinnedExecutor {
+    class OneThreadExecutor final : public IExecutor {
     public:
         /// Creates an executor without starting it; call start() to run it.
         OneThreadExecutor() noexcept = default;
@@ -71,26 +71,8 @@ namespace shuttle::async {
         template<typename StopPred>
         void runWorkerLoop(StopPred&& shouldStop);
 
-    public:
-        [[nodiscard]] bool createJoinToken(ScopedJoinToken &storage) noexcept override;
-
-    private:
-        class OneThreadJoinToken final : public IJoinToken {
-        public:
-            explicit OneThreadJoinToken(OneThreadExecutor& exec) noexcept
-                : m_exec{exec} {}
-
-            void wait() noexcept override;
-
-            void wake() noexcept override;
-
-        private:
-            OneThreadExecutor& m_exec;          // 8 байт
-            std::atomic_bool m_woken{false};    // 1 байт (+ паддинг = 16 байт <= 32 байт)
-        };
-
         /// Queue of submitted coroutine handles; frames remain owned by submitters.
-        moodycamel::ConcurrentQueue<detail::CoroutineWorkItem> m_queue;
+        moodycamel::ConcurrentQueue<std::coroutine_handle<>> m_queue;
         /// Consumer token created and used only by the worker thread.
         std::optional<moodycamel::ConsumerToken> m_queueConsumerToken;
         /// Number of enqueued tasks not yet dequeued.

@@ -1,0 +1,25 @@
+@startuml
+title Конечный автомат корутины (4 состояния + Эпоха подписки)
+
+state "ExecutionState (2 бита)" as Exec {
+  [*] --> Ready : Создание задачи
+
+  Ready --> Pending : [Корутина] Цикл 1 CAS\n<b>(+ inc_epoch)</b>
+  Pending --> Preempted : [Продюсер] notify()\n(epoch совпала, без execute)
+  Pending --> Suspend : [Корутина] Цикл 2 CAS\n(подтверждение сна)
+  Preempted --> Ready : [Корутина] Цикл 2 CAS\n(захват токена)
+  Pending --> Ready : [Корутина] Цикл 2 CAS\n(если Cancelled)
+  Suspend --> Ready : [Продюсер] notify() -> execute()\n[Отмена] tryCancel() -> execute()\n[Корутина] Цикл 3 CAS (Lost Wake-Up)
+}
+
+state "CancellationState (2 бита)" as Cancel {
+  [*] --> Active
+
+  Active --> NonCancellable : [Корутина] enterNonCancellable()\n(depth++ > 0)
+  NonCancellable --> Active : [Корутина] exitNonCancellable()\n(depth == 0)
+
+  Active --> Cancelled : [Внешний поток] tryCancel()
+  NonCancellable --> CancelPending : [Внешний поток] tryCancel()\n(depth > 0)
+  CancelPending --> Cancelled : [Корутина] exitNonCancellable()\n(depth == 0)
+}
+@enduml

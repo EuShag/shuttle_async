@@ -121,26 +121,6 @@ namespace shuttle::async {
 
     void CoroutineScope::joinChildren() noexcept {
         uint64_t expected = 0;
-        if (m_childCount.compare_exchange_strong(
-            expected, DEATH_SIGNAL_MASK,
-            std::memory_order_acq_rel,
-            std::memory_order_acquire)) {
-            return;
-        }
-
-        IThreadPinnedExecutor* pinnedExec = IExecutor::getThreadPinnedExecutor();
-        assert(pinnedExec != nullptr &&
-            "CoroutineScope::joinChildren() requires an active IThreadPinnedExecutor on the current thread");
-
-        [[maybe_unused]] const bool created = pinnedExec->createJoinToken(m_joinToken);
-        assert(created && m_joinToken && "IThreadPinnedExecutor::createJoinToken() failed to construct token");
-
-        if (const uint64_t prev = m_childCount.fetch_or(DEATH_SIGNAL_MASK, std::memory_order_acq_rel); (prev & CHILD_COUNT_MASK) == 0) {
-            m_joinToken->wake();
-        }
-
-        m_joinToken->wait();
-        m_joinToken.reset();
     }
 
     JoinableCoroutineScope::~JoinableCoroutineScope() noexcept {

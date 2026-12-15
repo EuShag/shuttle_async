@@ -187,9 +187,12 @@ namespace shuttle::async {
 
     bool TaskControlBlockBase::tryCancel() noexcept {
         StateWord current{m_node->m_state.load(std::memory_order_acquire)};
+
         while (true) {
             const auto executionState = current.executionState();
             const auto cancellationState = current.cancellationState();
+
+            // 1. Задача ещё не запущена (lazy-состояние до первого resume)
             if ((m_taskRefCounter.load(std::memory_order_acquire) & CREATED_MASK) != 0) {
                 if (cancellationState == CancellationState::Cancelled ||
                     cancellationState == CancellationState::CancelPending) {
@@ -202,60 +205,67 @@ namespace shuttle::async {
                 StateWord desired = current.with()
                     .incrementEpoch()
                     .setCancellationState(CancellationState::Cancelled);
-                if (m_node->m_state.compare_exchange_strong(
-                    current, desired,
-                    std::memory_order_seq_cst, std::memory_order_relaxed)) {
+
+                if (m_node->m_state.compare_exchange_weak(
+                        current, desired,
+                        std::memory_order_acq_rel,
+                        std::memory_order_acquire)) {
                     return true;
                 }
                 continue;
             }
-            if (executionState == ExecutionState::Completed) {
-                terminateTask();
-                return false;
-            }
-            if (
-                cancellationState == CancellationState::Cancelled ||
+
+            // 2. Отмена уже запрошена или выполнена
+            if (cancellationState == CancellationState::Cancelled ||
                 cancellationState == CancellationState::CancelPending) {
                 return false;
             }
 
+            // 3. Корутина внутри NonCancellable-секции — откладываем отмену
             if (cancellationState == CancellationState::NonCancellable &&
                 current.cancellationDepth() != 0) {
                 StateWord desired = current.with()
                     .setCancellationState(CancellationState::CancelPending)
                     .incrementEpoch();
-                if (m_node->m_state.compare_exchange_strong(
-                    current, desired,
-                    std::memory_order_seq_cst, std::memory_order_relaxed)) {
-                    return false;
+
+                if (m_node->m_state.compare_exchange_weak(
+                        current, desired,
+                        std::memory_order_acq_rel,
+                        std::memory_order_acquire)) {
+                    return false; // Вернёт false, так как отмена отложена до выхода из секции
                 }
                 continue;
             }
 
+            // 4. Штатная отмена: ставим Cancelled и увеличиваем эпоху
             StateWord desired = current.with()
                 .incrementEpoch()
                 .setCancellationState(CancellationState::Cancelled);
-            if (executionState == ExecutionState::Suspend) {
+
+            // Будить корутину нужно ТОЛЬКО если она гарантированно спит в Suspend!
+            // - Если Ready: она уже выполняется или стоит в очереди экзекутора.
+            // - Если Pending: она ещё не заснула и сама увидит Cancelled во 2-м цикле.
+            // - Если Preempted: продюсер уже перехватил её, она сама выйдет во 2-м цикле.
+            const bool shouldWakeUp = (executionState == ExecutionState::Suspend);
+            if (shouldWakeUp) {
                 desired = desired.with().setExecutionState(ExecutionState::Ready);
             }
-            const bool releasingResult = executionState == ExecutionState::Ready;
-            if (releasingResult) {
-                m_node->beginResultRelease();
-            }
-            if (!m_node->m_state.compare_exchange_strong(
-                current, desired,
-                std::memory_order_seq_cst, std::memory_order_relaxed)) {
-                if (releasingResult) {
-                    m_node->endResultRelease();
-                }
+
+            if (!m_node->m_state.compare_exchange_weak(
+                    current, desired,
+                    std::memory_order_acq_rel,
+                    std::memory_order_acquire)) {
                 continue;
             }
 
-            if (releasingResult) {
-                m_node->releaseAcquiredResult();
-                m_node->endResultRelease();
+            // 5. Сначала каскадно отменяем дочернюю задачу (пока `this` гарантированно жив!)
+            if (auto* const child =
+                    m_activeSymmetricChild.load(std::memory_order_acquire)) {
+                static_cast<void>(child->tryCancel());
             }
-            else if (executionState == ExecutionState::Suspend) {
+
+            // 6. И только в самом конце — пробуждаем корутину, если мы перевели её Suspend -> Ready
+            if (shouldWakeUp) {
                 auto result = m_node->m_pExecutor
                     ? m_node->m_pExecutor->execute(m_coroutineHandle)
                     : Status{std::unexpected{Error::executor_unavailable}};
@@ -263,22 +273,18 @@ namespace shuttle::async {
                     detail::resumeCoroutine({m_coroutineHandle});
                 }
             }
-            if (auto* const child =
-                    m_activeSymmetricChild.load(std::memory_order_acquire)) {
-                static_cast<void>(child->tryCancel());
-            }
+
             return true;
         }
     }
+
 
     bool TaskControlBlockBase::tryResume() noexcept {
         StateWord current{m_node->m_state.load(std::memory_order_acquire)};
         while (true) {
             const auto executionState = current.executionState();
             if (executionState == ExecutionState::Ready ||
-                executionState == ExecutionState::Running ||
-                executionState == ExecutionState::Preempted ||
-                executionState == ExecutionState::Completed) {
+                executionState == ExecutionState::Preempted) {
                 return false;
             }
             if (executionState == ExecutionState::Pending) {

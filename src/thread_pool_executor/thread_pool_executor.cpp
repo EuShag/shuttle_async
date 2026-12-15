@@ -11,34 +11,12 @@ namespace shuttle::async {
     Status WorkerContext::WorkerExecutor::execute(
         std::coroutine_handle<> coro) noexcept {
         workerContext->m_serviceQueueSize.fetch_add(1, std::memory_order_relaxed);
-        if (!workerContext->m_serviceQueue.try_enqueue(
-            detail::makeCoroutineWorkItem(coro))) {
+        if (!workerContext->m_serviceQueue.try_enqueue(coro)) {
             workerContext->m_serviceQueueSize.fetch_sub(1, std::memory_order_relaxed);
             return std::unexpected(Error::queue_enqueue_failed);
         }
         wakeUpWorker();
         return {};
-    }
-
-    bool WorkerContext::WorkerExecutor::createJoinToken(ScopedJoinToken &storage) noexcept {
-        storage.emplace<WorkerJoinToken>(*this);
-        return true;
-    }
-
-    void WorkerContext::WorkerExecutor::WorkerJoinToken::wait() noexcept {
-        // Крутим кооперативный цикл этого воркера (выполняем другие задачи,
-        // паркуемся на m_notifier если очереди пусты), пока последний ребёнок
-        // не вызовет wake()!
-        while (!m_woken.load(std::memory_order_acquire)) {
-            m_exec.threadPoolExecutor->runWorkerLoop(m_exec.workerContext, [this]() noexcept {
-                return m_woken.load(std::memory_order_acquire);
-            });
-        }
-    }
-
-    void WorkerContext::WorkerExecutor::WorkerJoinToken::wake() noexcept {
-        m_woken.store(true, std::memory_order_release);
-        m_exec.wakeUpWorker(); // Будим воркер через m_notifier, если он уснул!
     }
 
     void WorkerContext::WorkerExecutor::wakeUpWorker() const noexcept {
@@ -56,7 +34,7 @@ namespace shuttle::async {
         }
 
         // 1. Declare transient containers on the factory stack frame.
-        std::optional<moodycamel::ConcurrentQueue<detail::CoroutineWorkItem>> localQueueOpt;
+        std::optional<moodycamel::ConcurrentQueue<std::coroutine_handle<>>> localQueueOpt;
         std::optional<std::vector<WorkerContext, MiAllocator<WorkerContext>>> localContextsOpt;
         std::vector<std::jthread, MiAllocator<std::jthread>> localThreads;
 
@@ -134,7 +112,7 @@ namespace shuttle::async {
             // FAST-PATH (Internal Pool Call): A coroutine spawns a coroutine.
             // =================================================================
             // Push the task DIRECTLY into the local Chase-Lev deque without any locking overhead
-            const auto item = detail::makeCoroutineWorkItem(coro);
+            const auto item = coro;
             if (!currentCtx->m_queue.try_push(item)) [[unlikely]] {
 
                 // LOCAL BUFFER OVERFLOW (>1024 tasks):
@@ -166,7 +144,7 @@ namespace shuttle::async {
 
         // moodycamel will request new memory pages from the OS if the existing ones are full.
         // If the operating system is completely out of memory, the method will return false.
-        if (!m_incomingQueue.enqueue(detail::makeCoroutineWorkItem(handle))) [[unlikely]] {
+        if (!m_incomingQueue.enqueue(handle)) [[unlikely]] {
             m_incomingCount.fetch_sub(1, std::memory_order_relaxed);
             // The only legitimate technical internal error of the worker/pool:
             return std::unexpected(Error::queue_enqueue_failed);
@@ -231,26 +209,26 @@ namespace shuttle::async {
         m_currentWorker = nullptr;
     }
 
-    detail::CoroutineWorkItem ThreadPoolExecutor::dequeueTask(WorkerContext* ctx) {
+    std::coroutine_handle<> ThreadPoolExecutor::dequeueTask(WorkerContext* ctx) {
         // ШАГ 0: Пакетная вычистка Шага 0 (Приоритетная служебная очередь)
-        detail::CoroutineWorkItem targetItem;
+        std::coroutine_handle<> targetItem;
         if (ctx->m_serviceQueue.try_dequeue(*ctx->m_serviceQueueConsumerToken, targetItem) &&
-            targetItem.coroutine) {
+            targetItem) {
             ctx->m_serviceQueueSize.fetch_sub(1, std::memory_order_acq_rel);
             return targetItem;
         }
 
         // ШАГ 1: Локальная дека Chase-Lev (Молниеносный LIFO воркера)
-        if (auto item = ctx->m_queue.pop(); item.coroutine) {
+        if (auto item = ctx->m_queue.pop(); item) {
             return item;
         }
 
         // ШАГ 2: Входящая глобальная воронка пула задач (FIFO общего склада)
         uint64_t const incomingCount = m_incomingCount.load(std::memory_order_acquire);
         if (incomingCount > 0) {
-            detail::CoroutineWorkItem globalItem;
+            std::coroutine_handle<> globalItem;
             if (m_incomingQueue.try_dequeue(*ctx->m_incomingQueueConsumerToken, globalItem) &&
-                globalItem.coroutine) {
+                globalItem) {
                 m_incomingCount.fetch_sub(1, std::memory_order_relaxed);
                 return globalItem;
             }
@@ -263,18 +241,18 @@ namespace shuttle::async {
 
         size_t const startVictimId = ctx->m_randomState % m_numWorkers;
 
-        detail::CoroutineWorkItem stolenItem;
+        std::coroutine_handle<> stolenItem;
         for (size_t i = 0; i < m_numWorkers; ++i) {
             size_t const victimId = (startVictimId + i) % m_numWorkers;
 
             if (victimId != ctx->m_id) {
-                if (auto item = m_workers[victimId].m_queue.steal(); item.coroutine) {
+                if (auto item = m_workers[victimId].m_queue.steal(); item) {
                     stolenItem = item;
                     break;
                 }
             }
         }
-        if (stolenItem.coroutine) {
+        if (stolenItem) {
             return stolenItem;
         }
         return {};
@@ -284,9 +262,9 @@ namespace shuttle::async {
     void ThreadPoolExecutor::runWorkerLoop(WorkerContext* ctx, StopPred&& shouldStop) noexcept {
         uint32_t spin = 0;
         while (!shouldStop()) {
-            if (auto item = dequeueTask(ctx); item.coroutine) {
+            if (auto item = dequeueTask(ctx); item) {
                 spin = 0;
-                detail::resumeCoroutine(item);
+                item.resume();
                 continue;
             }
 

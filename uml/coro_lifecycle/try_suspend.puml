@@ -1,33 +1,103 @@
 @startuml
-skinparam backgroundColor white
-
-title Метод TRY_SUSPEND
+title Поток выполнения await_suspend (4 состояния + инкремент эпохи только в Pending)
 
 start
-:Запуск CAS-цикла;
-repeat
-    :Читаем текущее атомарное состояние;
 
-    if (Состояние == STATE_CANCELLED?) then (Да)
-        :Возвращаем false; <<#LightPink>>
-        stop
-    endif
+repeat :Внешний цикл (повторная подписка при промахе в MPMC);
 
-    if (Состояние == STATE_READY?) then (Да)
-        :Формируем новое значение:\nПереводим в STATE_SUSPEND;
-        :Инкрементируем EPOCH;
-        if (state.compare_exchange_weak()) then (Успех)
-            :Возвращаем true; <<#LightGreen>>
-            stop
+  partition "Цикл 1: Ready -> Pending (единственное место с inc_epoch)" {
+    repeat
+      :Загрузить StateWord (acquire);
+      if (CancellationState == Cancelled?) then (да)
+        :needWakeup = false;
+        break
+      elseif (tryAcquireResult() валиден?) then (да)
+        :Сохранить в AcquiredResult<Provider>;
+        :needWakeup = false;
+        break
+      else (нет)
+        :CAS: Ready -> Pending <b>+ inc_epoch()</b>;
+      endif
+    repeat while (CAS успешен?) is (нет) not (да)
+  }
+
+  if (needWakeup == false?) then (да)
+    break
+  endif
+
+  :Создать PendingWaitNode(stateWord, pendingEpoch, handle, executor);
+  :provider.addWaiter(node);
+
+  partition "Цикл 2: Pending -> Suspend (или перехват Preempted / Cancelled)" {
+    repeat
+      :Загрузить StateWord (acquire);
+      if (CancellationState == Cancelled?) then (да)
+        if (CAS: Pending/Preempted -> Ready?) then (да)
+          :needWakeup = false;
+          break
         endif
-    else if (Состояние == STATE_SIGNALED?) then (Да)
-        :Формируем новое значение:\nПереводим в STATE_READY;
-        :Инкрементируем EPOCH;
-        if (state.compare_exchange_weak()) then (Успех)
-            :Возвращаем false; <<#LightPink>>
-            stop
+      elseif (ExecutionState == Preempted?) then (да)
+        if (CAS: Preempted -> Ready?) then (да)
+          :AcquiredResult = tryAcquireResult();
+          if (AcquiredResult валиден?) then (да)
+            :needWakeup = false;
+          else (нет, MPMC промах)
+            :retryOuterLoop = true;
+          endif
+          break
         endif
-    endif
-backward:CAS упал;
-repeat while (Цикл CAS) is (Повторить)
+      else (состояние всё ещё Pending)
+        if (CAS: Pending -> Suspend?) then (да)
+          :enteredSuspend = true;
+          break
+        endif
+      endif
+    repeat while (Вышли из Цикла 2?) is (нет) not (да)
+  }
+
+  if (needWakeup == false?) then (да)
+    break
+  endif
+
+  if (enteredSuspend == true?) then (да)
+    partition "Цикл 3: Защита от Lost Wake-Up (в состоянии Suspend)" {
+      repeat
+        :Загрузить StateWord (acquire);
+        if (ExecutionState == Ready?) then (да, продюсер уже разбудил)
+          :return true (засыпаем, воркер запланирован);
+          stop
+        endif
+
+        if (provider.hasResult() == false?) then (да, данных нет)
+          :return true (безопасно засыпаем);
+          stop
+        endif
+
+        if (CAS: Suspend -> Ready?) then (да, опередили продюсера)
+          :AcquiredResult = tryAcquireResult();
+          if (AcquiredResult валиден?) then (да)
+            :needWakeup = false;
+            break
+          else (нет, MPMC промах)
+            :retryOuterLoop = true;
+            break
+          endif
+        endif
+      repeat while (Вышли из Цикла 3?) is (нет) not (да)
+    }
+  endif
+
+repeat while (retryOuterLoop == true?) is (да) not (нет)
+
+partition "Финал (состояние == Ready)" {
+  if (Экзекутор не меняется (inline)?) then (да)
+    :return false (синхронное продолжение);
+    stop
+  else (нет, смена потока / IExecutor*)
+    :targetExecutor->execute(handle);
+    :return true (ждём запуска на целевом экзекуторе);
+    stop
+  endif
+}
+
 @enduml

@@ -83,8 +83,7 @@ namespace shuttle::async {
         }
 
         m_pendingCount.fetch_add(1, std::memory_order_release);
-        bool const enqueued = m_queue.enqueue(
-            detail::makeCoroutineWorkItem(coroutine));
+        bool const enqueued = m_queue.enqueue(coroutine);
         if (!enqueued) {
             m_pendingCount.fetch_sub(1, std::memory_order_acq_rel);
         }
@@ -109,11 +108,11 @@ namespace shuttle::async {
     void OneThreadExecutor::runWorkerLoop(StopPred&& shouldStop) {
         m_queueConsumerToken.emplace(m_queue);
         while (!shouldStop()) {
-            detail::CoroutineWorkItem item;
+            std::coroutine_handle<> item;
             if (m_pendingCount.load(std::memory_order_acquire) > 0
                 && m_queue.try_dequeue(*m_queueConsumerToken, item)) {
                 m_pendingCount.fetch_sub(1, std::memory_order_acq_rel);
-                detail::resumeCoroutine(item);
+                item.resume();
                 continue;
             }
 
@@ -149,22 +148,5 @@ namespace shuttle::async {
                    (lifecycle & ACTIVE_SUBMISSIONS_MASK) == 0 &&
                     m_pendingCount.load(std::memory_order_acquire) == 0;
         });
-    }
-
-    // В public-секции OneThreadExecutor:
-    [[nodiscard]] bool OneThreadExecutor::createJoinToken(ScopedJoinToken& storage) noexcept {
-        storage.emplace<OneThreadJoinToken>(*this);
-        return true;
-    }
-
-    void OneThreadExecutor::OneThreadJoinToken::wait() noexcept {
-        m_exec.runWorkerLoop([this]() noexcept {
-            return m_woken.load(std::memory_order_acquire);
-        });
-    }
-
-    void OneThreadExecutor::OneThreadJoinToken::wake() noexcept {
-        m_woken.store(true, std::memory_order_release);
-        m_exec.m_notifier.notify_all();
     }
 }

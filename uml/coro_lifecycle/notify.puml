@@ -1,25 +1,38 @@
 @startuml
-skinparam backgroundColor white
-
-title Метод NOTIFY
+title Поток возобновления со стороны продюсера (PendingWaitNode::notify)
 
 start
-:Запуск CAS-цикла;
+
 repeat
-    :Читаем текущее атомарное состояние;
+  :Загрузить StateWord (acquire);
 
-    if (Состояние == STATE_CANCELLED?) then (Да)
-        :Вызываем notify_all() у нашего\nусловного события (Completion Event);
-        :Выходим из функции;
-        stop
+  if (current.epoch() != m_expectedPendingEpoch?) then (да, узел от старого ожидания)
+    :return false (продюсер игнорирует узел и берёт следующий);
+    stop
+  endif
+
+  if (ExecutionState == Pending?) then (да, корутина ещё не заснула)
+    if (CAS: Pending -> Preempted?) then (да)
+      :return true (сигнал принят, корутина продолжит сама);
+      stop
     endif
 
-    :Формируем новое значение:\nПереводим в STATE_VALUE_SET;
-    :Инкрементируем EPOCH;
-    if (state.compare_exchange_weak()) then (Успех)
-        :Вызываем notify_all() у нашего\nусловного события (Completion Event);
-        stop
+  elseif (ExecutionState == Suspend?) then (да, корутина спит)
+    if (CAS: Suspend -> Ready?) then (да)
+      if (m_executor != nullptr?) then (да)
+        :m_executor->execute(m_handle);
+      else (нет, inline)
+        :detail::resumeCoroutine(m_handle);
+      endif
+      :return true (сигнал принят, корутина запланирована);
+      stop
     endif
-backward:CAS упал;
-repeat while (Цикл CAS) is (Повторить)
+
+  else (Ready или Preempted)
+    :return false (узел уже не нужен);
+    stop
+  endif
+
+repeat while (CAS провалился — повторяем)
+
 @enduml

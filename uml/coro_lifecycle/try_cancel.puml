@@ -1,36 +1,62 @@
 @startuml
-skinparam backgroundColor white
-
-title Метод TRY_CANCEL
+title Поток отмены задачи (TaskControlBlockBase::tryCancel)
 
 start
-:Запуск CAS-цикла;
+
 repeat
-    :Читаем текущее атомарное состояние;
+  :Загрузить StateWord (acquire);
 
-    if (Состояние == STATE_CANCELLED\nили STATE_VALUE_SET\nили STATE_TERMINATED?) then (Да)
-        :Ничего не делаем;
-        :Возвращаем false; <<#LightPink>>
-        stop
+  if (Задача в состоянии CREATED (ещё не стартовала)?) then (да)
+    if (Cancelled или CancelPending?) then (да)
+      :return false;
+      stop
+    endif
+    if (m_parentCoroutine == nullptr?) then (да, корневая)
+      :terminateTask();
+      :return false;
+      stop
+    endif
+    if (CAS: Active -> Cancelled?) then (да)
+      :return true;
+      stop
     endif
 
-    :Запоминаем старое состояние (need_resume = (Состояние == STATE_SUSPEND));
+  elseif (Cancelled или CancelPending?) then (да, уже отменена)
+    :return false;
+    stop
 
-    if (LOCK_MASK установлен?) then (Да)
-        :Формируем новое значение:\nВзводим флаг CANCELLATION_MASK;
-    else (Нет / LOCK_MASK свободен)
-        :Формируем новое значение:\nПеревод состояния в STATE_CANCELLED;
+  elseif (NonCancellable && depth > 0?) then (да, защищённая секция)
+    if (CAS: NonCancellable -> CancelPending?) then (да)
+      :return false (отмена отложена до выхода из секции);
+      stop
     endif
 
-    :Инкрементируем EPOCH;
-    :Выполняем state.compare_exchange_weak();
-backward:CAS упал;
-repeat while (Успех CAS?) is (Нет)
+  else (Штатная отмена: Active / NonCancellable с depth == 0)
+    :Подготовить desired:\nCancellationState = Cancelled (эпоха не меняется);
+    if (ExecutionState == Suspend?) then (да)
+      :desired.ExecutionState = Ready;\nshouldWakeUp = true;
+    else (нет: Ready / Pending / Preempted)
+      :shouldWakeUp = false;
+    endif
 
-if (need_resume?) then (Да)
-    :Возобновляем корутину в Executor\n(теперь она гарантированно увидит STATE_CANCELLED);
-endif
+    if (CAS: current -> desired?) then (да)
+      if (Есть активная дочерняя корутина?) then (да)
+        :child->tryCancel() (каскадная отмена ДО пробуждения);
+      endif
 
-:Возвращаем true; <<#LightGreen>>
-stop
+      if (shouldWakeUp == true?) then (да)
+        if (m_pExecutor != nullptr?) then (да)
+          :m_pExecutor->execute(m_coroutineHandle);
+        else (нет)
+          :detail::resumeCoroutine(m_coroutineHandle);
+        endif
+      endif
+
+      :return true;
+      stop
+    endif
+  endif
+
+repeat while (CAS провалился — повторяем)
+
 @enduml
