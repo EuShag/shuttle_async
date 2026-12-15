@@ -1,3 +1,6 @@
+# ---------------------------------------------------------------------------
+# Build output
+# ---------------------------------------------------------------------------
 CMakeLists.txt.user
 CMakeCache.txt
 CMakeFiles
@@ -10,7 +13,27 @@ compile_commands.json
 CTestTestfile.cmake
 _deps
 CMakeUserPresets.json
-/build/uml/
-/docs/uml
-/docs/api
-/cmake-build-*/uml/
+
+/build/
+/cmake-build-*/
+/out/
+/bin/
+/obj/
+.vs/
+*.user
+
+# ---------------------------------------------------------------------------
+# Editor
+# ---------------------------------------------------------------------------
+/.idea/
+
+# ---------------------------------------------------------------------------
+# AI agent configuration and transcripts.
+# CLAUDE.md is a local working note, not project documentation.
+# ---------------------------------------------------------------------------
+CLAUDE.md
+AGENTS.md
+/.claude/
+/.ollamassist/
+/.codex/
+/.gemini/

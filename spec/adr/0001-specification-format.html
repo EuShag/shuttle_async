@@ -1,0 +1,165 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>ADR-0001 Specification format — shuttle_async</title>
+  <meta name="description" content="Specifications are HTML/CSS pages with inline Mermaid diagrams, in English, reviewed as files.">
+  <link rel="stylesheet" href="../assets/spec.css">
+</head>
+<body>
+  <a class="skip-link" href="#content">Skip to content</a>
+
+  <div class="layout">
+    <aside class="sidebar">
+      <div class="brand">
+        <span class="brand-mark">sa</span>
+        <span class="brand-name">shuttle_async<span class="brand-sub">specification</span></span>
+      </div>
+
+      <nav aria-label="Specification pages">
+        <ol class="nav">
+          <li><a href="../index.html">Overview</a></li>
+          <li><a href="../conventions.html">Conventions</a></li>
+          <li><a href="../glossary.html">Glossary</a></li>
+          <li><a href="../rules.html">Rule register</a></li>
+          <li><a href="0001-specification-format.html">Decisions</a></li>
+        </ol>
+        <p class="nav-group">Templates</p>
+        <ol class="nav">
+          <li><a href="../templates/entity.html">Entity specification</a></li>
+          <li><a href="../templates/decision.html">Decision record</a></li>
+        </ol>
+      </nav>
+
+      <div class="sidebar-meta">
+        <p><strong>Decision record</strong></p>
+        <p>The format every specification in this repository is written in.</p>
+      </div>
+    </aside>
+
+    <main id="content">
+      <header>
+        <p class="eyebrow">Decision record</p>
+        <h1>Formal specifications are HTML pages with inline Mermaid diagrams</h1>
+        <p class="lede">
+          Why the design is specified as rendered pages rather than as prose documents, and what
+          that choice costs.
+        </p>
+        <dl class="meta-strip">
+          <div><dt>Decision</dt><dd>ADR-0001</dd></div>
+          <div><dt>Status</dt><dd><span class="badge accepted">accepted</span></dd></div>
+          <div><dt>Supersedes</dt><dd>—</dd></div>
+          <div><dt>Superseded by</dt><dd>—</dd></div>
+        </dl>
+      </header>
+
+      <h2 id="context">Context</h2>
+      <p>
+        The library is being redesigned from an empty tree. The work before implementation is
+        specifying a coroutine task and executor API whose hard parts are not signatures but
+        concurrency: a packed atomic state word, symmetric transfer, cancellation that races with
+        completion, work stealing, and lifetime rules that are unforgiving when broken.
+      </p>
+      <p>
+        Two earlier approaches in this repository failed in instructive ways. Prose documentation
+        described behaviour accurately and could not be checked, so it drifted from the code
+        silently. PlantUML diagrams were maintained in <code>uml/</code> as separate sources and
+        rendered by a CMake target; the diagrams were expressive but disconnected from the text,
+        and both could be edited without the other noticing.
+      </p>
+      <p>
+        The requirement that follows: an artifact where a claim about behaviour has a stable
+        identity, where a state model has one normative form, where diagrams cannot drift from the
+        text they illustrate, and where everything renders for reading without a toolchain.
+      </p>
+
+      <h2 id="decision">Decision</h2>
+      <p>
+        Specifications are hand-written <strong>HTML pages styled by one shared stylesheet</strong>,
+        with <strong>diagrams written inline as Mermaid</strong> in the same page, all prose in
+        English, all pages readable directly from disk with no build step and no network. Navigable
+        entry point is <code>spec/index.html</code>; the format itself is defined by
+        <a href="../conventions.html">SPEC-CONV</a>.
+      </p>
+      <p>
+        Consequences that follow immediately: the Mermaid engine is vendored, because a page that
+        needs a CDN is not readable offline; diagram source is embedded, because a separate
+        <code>.mmd</code> file is a second source of truth; the transition table, not the diagram,
+        is normative, because a picture cannot be cited by identifier.
+      </p>
+
+      <h2 id="alternatives">Alternatives considered</h2>
+      <div class="table-wrap">
+        <table>
+          <caption>Options weighed, and why each lost.</caption>
+          <thead>
+            <tr>
+              <th scope="col">Option</th>
+              <th scope="col">Advantage</th>
+              <th scope="col">Why not</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td>Markdown with HTML tables</td>
+              <td>Cleanest diffs; readable raw; familiar tooling.</td>
+              <td>Dense transition and invariant tables become unreadable in source form, and Markdown has no reliable way to render a diagram without a build step or a hosted viewer. The tables are the part of the specification that gets reviewed most.</td>
+            </tr>
+            <tr>
+              <td>Markdown plus PlantUML mirror files</td>
+              <td>Expressive diagrams; the repository already had a working render target.</td>
+              <td>Two sources of truth per fact, which is exactly the drift that made the earlier diagrams untrustworthy. It also reintroduces a build dependency (Java plus a JAR) for reading the design.</td>
+            </tr>
+            <tr>
+              <td>TLA+ or Alloy models</td>
+              <td>Machine-checked invariants; genuinely formal.</td>
+              <td>Models would live apart from the C++ types they describe and would need their own maintenance and expertise. The specification must stay readable by a reviewer of the code, and the concurrency claims here are checkable by disciplined reasoning about named linearization points.</td>
+            </tr>
+            <tr>
+              <td>Doxygen-generated reference</td>
+              <td>Single source with the headers; no separate text to maintain.</td>
+              <td>Documenting after the fact, in comments, is what the repository did before. It cannot express a state model, an alternative that was rejected, or an invariant that spans three types.</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+
+      <h2 id="cost">Accepted cost</h2>
+      <ul>
+        <li><strong>HTML diffs are noisy.</strong> Reviewing a change means reading markup. Mitigated by strict source hygiene in <a href="../conventions.html#html-hygiene">SPEC-CONV §HTML and diff hygiene</a>, one entity per file, and no generated markup.</li>
+        <li><strong>Hand-written markup can be wrong.</strong> Nothing validates that a cited identifier exists or that every page is linked. The cost is paid in review and in occasional link checks, not in a build system.</li>
+        <li><strong>A vendored engine is a committed binary-ish blob.</strong> A few megabytes of minified JavaScript in the repository, pinned, updated deliberately rather than drifting with a CDN.</li>
+        <li><strong>English adds friction.</strong> The format contract, rules and specifications are written in a second language for the owner, which occasionally costs precision in the wording of an invariant.</li>
+        <li><strong>Pages are not the deliverable.</strong> A specification still has to be correct; readable markup is no substitute for a named linearization point.</li>
+      </ul>
+
+      <h2 id="consequences">Consequences for the specification</h2>
+      <ul>
+        <li><a href="../conventions.html">SPEC-CONV</a> defines document kinds, the identifier scheme, the status and approval procedure, entity anatomy, and markup rules.</li>
+        <li><a href="../rules.html">SPEC-RULES</a> accumulates rules that outlive the entity that produced them.</li>
+        <li><a href="../glossary.html">SPEC-GLOSS</a> pins vocabulary before it is used normatively.</li>
+        <li>Templates in <code>spec/templates/</code> fix the shape of an entity specification and of a decision record.</li>
+        <li>Everything authored with assistance enters as <span class="badge proposed">proposed</span>; only the owner's approval makes it <span class="badge accepted">accepted</span>. This record is accepted because the owner chose the format.</li>
+      </ul>
+
+      <h2 id="revisit">Revisit condition</h2>
+      <p>
+        Reopen this decision if review of the markup becomes the bottleneck rather than review of
+        the design — for example if a change to one invariant routinely touches hundreds of lines
+        of diff — or if the specification reaches a size where cross-references can no longer be
+        checked by reading. Either observation would justify generating the pages from a
+        structured source, which this decision avoids for now.
+      </p>
+
+      <footer class="page-footer">
+        <span>shuttle_async — specification</span>
+        <span>ADR-0001</span>
+      </footer>
+    </main>
+  </div>
+
+  <script src="../assets/vendor/mermaid.min.js"></script>
+  <script src="../assets/spec.js"></script>
+</body>
+</html>

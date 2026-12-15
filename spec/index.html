@@ -1,0 +1,207 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Specification overview — shuttle_async</title>
+  <meta name="description" content="Entry point to the specification of the shuttle_async coroutine task and executor API.">
+  <link rel="stylesheet" href="assets/spec.css">
+</head>
+<body>
+  <a class="skip-link" href="#content">Skip to content</a>
+
+  <div class="layout">
+    <aside class="sidebar">
+      <div class="brand">
+        <span class="brand-mark">sa</span>
+        <span class="brand-name">shuttle_async<span class="brand-sub">specification</span></span>
+      </div>
+
+      <nav aria-label="Specification pages">
+        <ol class="nav">
+          <li><a href="index.html">Overview</a></li>
+          <li><a href="conventions.html">Conventions</a></li>
+          <li><a href="glossary.html">Glossary</a></li>
+          <li><a href="rules.html">Rule register</a></li>
+          <li><a href="adr/0001-specification-format.html">Decisions</a></li>
+        </ol>
+        <p class="nav-group">Templates</p>
+        <ol class="nav">
+          <li><a href="templates/entity.html">Entity specification</a></li>
+          <li><a href="templates/decision.html">Decision record</a></li>
+        </ol>
+      </nav>
+
+      <div class="sidebar-meta">
+        <p><strong>Entry point</strong></p>
+        <p>Open this file from disk. No server, no network, no build step.</p>
+      </div>
+    </aside>
+
+    <main id="content">
+      <header>
+        <p class="eyebrow">Specification</p>
+        <h1>shuttle_async — coroutine API</h1>
+        <p class="lede">
+          The formal specification of the task and executor API, written before the implementation
+          and used to decide it. Every statement about behaviour has an identifier, a status, and an
+          owner's approval.
+        </p>
+        <dl class="meta-strip">
+          <div><dt>Stage</dt><dd>Skeleton — no entities specified yet</dd></div>
+          <div><dt>Entities</dt><dd>0</dd></div>
+          <div><dt>Rules</dt><dd>0</dd></div>
+          <div><dt>Open questions</dt><dd>0</dd></div>
+        </dl>
+      </header>
+
+      <h2 id="how-to-read">How to read this</h2>
+      <p>
+        The specification is a set of HTML pages in this directory, styled by one stylesheet and
+        rendered by the browser. Open <code>spec/index.html</code> directly — from the file manager,
+        from an editor's preview, or from a checkout — and navigate with the sidebar. Diagrams are
+        Mermaid, rendered locally by the bundled engine.
+      </p>
+      <div class="callout">
+        <span class="callout-title">The tables are the specification</span>
+        <p>
+          A diagram illustrates a state model; the transition table beside it defines it. When the
+          two disagree, the table wins and the diagram is a defect.
+        </p>
+      </div>
+
+      <h2 id="working-agreement">Working agreement</h2>
+      <p>
+        The design is worked out in conversation and recorded here. The discipline that makes the
+        record trustworthy:
+      </p>
+      <ul>
+        <li><strong>Nothing enters as decided.</strong> Drafted content is <span class="badge proposed">proposed</span>; only the owner's approval makes it <span class="badge accepted">accepted</span>.</li>
+        <li><strong>Changes are agreed before they are written.</strong> A proposed change is described — what it says, which identifiers it adds or supersedes — and applied only after a decision.</li>
+        <li><strong>Identifiers are permanent.</strong> Meaning-changing edits allocate a new identifier and supersede the old one; nothing is silently renumbered.</li>
+        <li><strong>Unresolved means recorded.</strong> A question that blocks a decision is a <code>QT-</code> entry, never an omission.</li>
+      </ul>
+      <p>
+        The procedure in full is in <a href="conventions.html#status-and-approval">SPEC-CONV §Status and approval</a>.
+      </p>
+
+      <h2 id="documents">Documents</h2>
+      <div class="table-wrap">
+        <table>
+          <caption>Every page in the specification, and what it is for.</caption>
+          <thead>
+            <tr>
+              <th scope="col">Document</th>
+              <th scope="col">ID</th>
+              <th scope="col">Answers</th>
+              <th scope="col">Status</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td><a href="conventions.html">Conventions</a></td>
+              <td class="ids">SPEC-CONV</td>
+              <td>How a specification is written, identified, reviewed and approved.</td>
+              <td><span class="badge accepted">accepted</span></td>
+            </tr>
+            <tr>
+              <td><a href="glossary.html">Glossary</a></td>
+              <td class="ids">SPEC-GLOSS</td>
+              <td>What a term means, before an invariant relies on it.</td>
+              <td><span class="badge proposed">proposed</span></td>
+            </tr>
+            <tr>
+              <td><a href="rules.html">Rule register</a></td>
+              <td class="ids">SPEC-RULES</td>
+              <td>Which constraints apply across every entity.</td>
+              <td><span class="badge accepted">accepted</span></td>
+            </tr>
+            <tr>
+              <td><a href="adr/0001-specification-format.html">ADR-0001 — specification format</a></td>
+              <td class="ids">ADR-0001</td>
+              <td>Why the design is specified as HTML pages with inline Mermaid.</td>
+              <td><span class="badge accepted">accepted</span></td>
+            </tr>
+            <tr>
+              <td><a href="templates/entity.html">Template — entity specification</a></td>
+              <td class="ids">SPEC-TPL-ENTITY</td>
+              <td>The required shape of one API entity.</td>
+              <td><span class="badge accepted">accepted</span></td>
+            </tr>
+            <tr>
+              <td><a href="templates/decision.html">Template — decision record</a></td>
+              <td class="ids">SPEC-TPL-ADR</td>
+              <td>The required shape of a decision record.</td>
+              <td><span class="badge accepted">accepted</span></td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+
+      <h2 id="entities">Entity specifications</h2>
+      <div class="table-wrap">
+        <table>
+          <caption>One page per API entity, under <code>spec/entities/</code>.</caption>
+          <thead>
+            <tr>
+              <th scope="col">Entity</th>
+              <th scope="col">Page</th>
+              <th scope="col">Area code</th>
+              <th scope="col">Status</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td colspan="4" class="empty">
+                None yet. The first entity specification allocates the first area code and the
+                first invariant.
+              </td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+
+      <h2 id="state-of-design">State of the design</h2>
+      <p>
+        The implementation tree is empty apart from a placeholder translation unit; the
+        specification and the code are being designed together, specification first. Nothing in the
+        library is specified yet, so nothing in it is decided.
+      </p>
+      <div class="table-wrap">
+        <table>
+          <caption>What exists, and what it depends on.</caption>
+          <thead>
+            <tr>
+              <th scope="col">Artifact</th>
+              <th scope="col">State</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr><td>Format contract</td><td>In force — <a href="conventions.html">SPEC-CONV</a></td></tr>
+            <tr><td>Decision records</td><td>One — <a href="adr/0001-specification-format.html">ADR-0001</a></td></tr>
+            <tr><td>Glossary</td><td>Nine draft terms awaiting approval</td></tr>
+            <tr><td>Rule register</td><td>Empty; schema and lifecycle defined</td></tr>
+            <tr><td>Entity specifications</td><td>None</td></tr>
+          </tbody>
+        </table>
+      </div>
+
+      <h2 id="next">Next step</h2>
+      <p>
+        Design conversations produce entity specifications: one idea is stated, modelled as states,
+        transitions, invariants and obligations, and recorded as a <span class="badge proposed">proposed</span>
+        page. Rules that generalise are lifted into the <a href="rules.html">register</a>; questions
+        that cannot be settled become <code>QT-</code> entries rather than assumptions.
+      </p>
+
+      <footer class="page-footer">
+        <span>shuttle_async — specification</span>
+        <span>SPEC-INDEX</span>
+      </footer>
+    </main>
+  </div>
+
+  <script src="assets/vendor/mermaid.min.js"></script>
+  <script src="assets/spec.js"></script>
+</body>
+</html>

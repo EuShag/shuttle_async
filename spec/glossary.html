@@ -1,0 +1,177 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Glossary — shuttle_async</title>
+  <meta name="description" content="One definition per term, settled before the term is used in an invariant.">
+  <link rel="stylesheet" href="assets/spec.css">
+</head>
+<body>
+  <a class="skip-link" href="#content">Skip to content</a>
+
+  <div class="layout">
+    <aside class="sidebar">
+      <div class="brand">
+        <span class="brand-mark">sa</span>
+        <span class="brand-name">shuttle_async<span class="brand-sub">specification</span></span>
+      </div>
+
+      <nav aria-label="Specification pages">
+        <ol class="nav">
+          <li><a href="index.html">Overview</a></li>
+          <li><a href="conventions.html">Conventions</a></li>
+          <li><a href="glossary.html">Glossary</a></li>
+          <li><a href="rules.html">Rule register</a></li>
+          <li><a href="adr/0001-specification-format.html">Decisions</a></li>
+        </ol>
+        <p class="nav-group">Templates</p>
+        <ol class="nav">
+          <li><a href="templates/entity.html">Entity specification</a></li>
+          <li><a href="templates/decision.html">Decision record</a></li>
+        </ol>
+      </nav>
+
+      <div class="sidebar-meta">
+        <p><strong>Vocabulary</strong></p>
+        <p>Invariants rely on these words; a word without an entry is not yet usable normatively.</p>
+      </div>
+    </aside>
+
+    <main id="content">
+      <header>
+        <p class="eyebrow">Register</p>
+        <h1>Glossary</h1>
+        <p class="lede">
+          One definition per term. A term is defined here before it is used in an invariant, so
+          that a disagreement about behaviour is never disguised as a disagreement about wording.
+        </p>
+        <dl class="meta-strip">
+          <div><dt>Document</dt><dd>SPEC-GLOSS</dd></div>
+          <div><dt>Status</dt><dd><span class="badge accepted">living</span></dd></div>
+          <div><dt>Terms</dt><dd>0 settled · 9 draft</dd></div>
+          <div><dt>Governed by</dt><dd><a href="conventions.html">SPEC-CONV</a></dd></div>
+        </dl>
+      </header>
+
+      <h2 id="rules-of-use">Rules of use</h2>
+      <ul>
+        <li>Each term has exactly one definition. A second meaning gets its own term, not a numbered sense.</li>
+        <li><span class="badge settled">settled</span> means the owner has accepted the definition and invariants may rely on it. <span class="badge draft">draft</span> means the definition is a proposal awaiting that decision.</li>
+        <li>A draft term may be used in prose, but not in a statement carrying <strong>MUST</strong> or in an accepted invariant.</li>
+        <li>Definitions describe the intended meaning of the word, not the current implementation. When the two disagree, the implementation is wrong or the definition must be revised through the approval procedure.</li>
+        <li>Terms are listed alphabetically. Renaming a term is a decision record, because accepted statements cite it.</li>
+      </ul>
+
+      <h2 id="terms">Terms</h2>
+      <div class="table-wrap">
+        <table>
+          <caption>All defined terms.</caption>
+          <thead>
+            <tr>
+              <th scope="col">Term</th>
+              <th scope="col">Definition</th>
+              <th scope="col">Status</th>
+              <th scope="col">Rev</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td>cancellation, cooperative</td>
+              <td>A request that a running operation stop at a point it itself chooses. The request is an observation, not an interruption: nothing is preempted, and an operation that never reaches an observation point is never cancelled.</td>
+              <td><span class="badge draft">draft</span></td>
+              <td>1</td>
+            </tr>
+            <tr>
+              <td>coroutine frame</td>
+              <td>The compiler-generated state object that holds a coroutine's parameters, locals that live across suspension, promise object, and resume point. Its address is what a <code>std::coroutine_handle</code> refers to; resuming, destroying and reading a result all act on it.</td>
+              <td><span class="badge draft">draft</span></td>
+              <td>1</td>
+            </tr>
+            <tr>
+              <td>executor</td>
+              <td>The component that decides <em>where</em> a resumption runs. It owns no coroutine frame and keeps no result; it accepts a handle and schedules it. Scheduling policy — pool, single thread, calling thread — is the executor's only subject.</td>
+              <td><span class="badge draft">draft</span></td>
+              <td>1</td>
+            </tr>
+            <tr>
+              <td>happens-before</td>
+              <td>The partial order between memory operations defined by C++ [intro.races]: two operations on the same object are ordered if one happens-before the other, and unordered otherwise. A claim that a design is race-free is a claim about this order, and is stated as named synchronizes-with edges.</td>
+              <td><span class="badge draft">draft</span></td>
+              <td>1</td>
+            </tr>
+            <tr>
+              <td>linearization point</td>
+              <td>The single atomic action at which a transition or operation becomes observable to another thread. Before it, every observer sees the prior state; after it, every observer sees the result. A transition without one is not yet specified.</td>
+              <td><span class="badge draft">draft</span></td>
+              <td>1</td>
+            </tr>
+            <tr>
+              <td>state word</td>
+              <td>A single atomic integer whose bit fields hold several substates of one object together, so that a compound change is a single atomic operation rather than several that an observer could interleave. The packing layout is part of the entity's specification, not an implementation detail.</td>
+              <td><span class="badge draft">draft</span></td>
+              <td>1</td>
+            </tr>
+            <tr>
+              <td>structured concurrency</td>
+              <td>The discipline in which a child operation's lifetime is contained within its parent's: the parent does not outlive a child it started, and a scope does not complete while children are outstanding.</td>
+              <td><span class="badge draft">draft</span></td>
+              <td>1</td>
+            </tr>
+            <tr>
+              <td>symmetric transfer</td>
+              <td>Resuming the next coroutine by returning its handle from <code>await_suspend</code>, rather than by calling <code>resume()</code> from inside it. The continuation replaces the current frame on the stack instead of stacking on top of it, so a chain of transfers consumes no additional stack.</td>
+              <td><span class="badge draft">draft</span></td>
+              <td>1</td>
+            </tr>
+            <tr>
+              <td>work stealing</td>
+              <td>A scheduling discipline in which an idle worker takes a task from another worker's queue rather than only from a shared queue. It determines which thread runs a task, never which task runs — that remains the executor's contract.</td>
+              <td><span class="badge draft">draft</span></td>
+              <td>1</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+
+      <div class="callout warning">
+        <span class="callout-title">Every entry is a proposal</span>
+        <p>
+          These definitions were drafted with the format contract and have not been approved. They
+          exist so that the first entity specification does not invent its own vocabulary; they
+          become citable once the owner marks them <span class="badge settled">settled</span>.
+        </p>
+      </div>
+
+      <h2 id="change-log">Change log</h2>
+      <div class="table-wrap">
+        <table>
+          <caption>Revisions of the glossary.</caption>
+          <thead>
+            <tr>
+              <th scope="col">Rev</th>
+              <th scope="col">Change</th>
+              <th scope="col">Approved</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td>1</td>
+              <td>Glossary created with nine draft entries covering the vocabulary the format contract relies on.</td>
+              <td><span class="badge proposed">proposed</span></td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+
+      <footer class="page-footer">
+        <span>shuttle_async — specification</span>
+        <span>SPEC-GLOSS · rev 1</span>
+      </footer>
+    </main>
+  </div>
+
+  <script src="assets/vendor/mermaid.min.js"></script>
+  <script src="assets/spec.js"></script>
+</body>
+</html>

@@ -1,0 +1,818 @@
+/* ==========================================================================
+   shuttle_async — specification design system
+   Single stylesheet for every page under spec/. No webfonts, no network:
+   the pages must render identically from disk, in print, and in any browser.
+   ========================================================================== */
+
+:root {
+  color-scheme: light;
+
+  --font-sans: "Segoe UI", -apple-system, BlinkMacSystemFont, "Helvetica Neue",
+    Arial, sans-serif;
+  --font-mono: "Cascadia Code", "SF Mono", Consolas, "Liberation Mono",
+    Menlo, monospace;
+
+  --bg: #f7f7f5;
+  --surface: #ffffff;
+  --surface-2: #f0f0ed;
+  --surface-3: #e8e8e4;
+  --text: #1b1b19;
+  --muted: #62625c;
+  --faint: #8b8b84;
+  --border: #dcdcd6;
+  --border-strong: #b9b9b2;
+  --accent: #2f5d8a;
+  --accent-soft: #e3ecf5;
+  --accent-text: #1f4368;
+
+  --status-proposed: #8a5b00;
+  --status-proposed-bg: #fdf0d5;
+  --status-accepted: #1d6b3f;
+  --status-accepted-bg: #ddf0e4;
+  --status-superseded: #5c5c58;
+  --status-superseded-bg: #ebebe7;
+  --status-open: #1f5f8a;
+  --status-open-bg: #dcecf7;
+  --status-withdrawn: #7a2f2f;
+  --status-withdrawn-bg: #f7e2e2;
+
+  --radius: 6px;
+  --radius-sm: 4px;
+  --sidebar-width: 17rem;
+  --content-width: 52rem;
+  --shadow: 0 1px 2px rgb(0 0 0 / 6%), 0 4px 12px rgb(0 0 0 / 4%);
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    color-scheme: dark;
+
+    --bg: #131316;
+    --surface: #1a1a1e;
+    --surface-2: #222227;
+    --surface-3: #2b2b31;
+    --text: #e6e6e1;
+    --muted: #a2a29a;
+    --faint: #7c7c74;
+    --border: #33333a;
+    --border-strong: #4a4a52;
+    --accent: #7aa9d6;
+    --accent-soft: #1e2c3a;
+    --accent-text: #a8c8e6;
+
+    --status-proposed: #e0b155;
+    --status-proposed-bg: #33290f;
+    --status-accepted: #6dbf8e;
+    --status-accepted-bg: #14291c;
+    --status-superseded: #9a9a92;
+    --status-superseded-bg: #26262a;
+    --status-open: #74b3dd;
+    --status-open-bg: #132430;
+    --status-withdrawn: #d98b8b;
+    --status-withdrawn-bg: #2e1616;
+
+    --shadow: 0 1px 2px rgb(0 0 0 / 40%), 0 4px 14px rgb(0 0 0 / 24%);
+  }
+}
+
+/* --------------------------------------------------------------------------
+   Base
+   -------------------------------------------------------------------------- */
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html {
+  -webkit-text-size-adjust: 100%;
+}
+
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--text);
+  font-family: var(--font-sans);
+  font-size: 15.5px;
+  line-height: 1.62;
+  font-feature-settings: "kern" 1, "liga" 1;
+  text-rendering: optimizeLegibility;
+}
+
+.skip-link {
+  position: absolute;
+  left: -100vw;
+  top: 0;
+  z-index: 10;
+  padding: 0.5rem 0.9rem;
+  background: var(--accent);
+  color: #fff;
+  border-radius: 0 0 var(--radius) 0;
+}
+
+.skip-link:focus {
+  left: 0;
+}
+
+a {
+  color: var(--accent-text);
+  text-decoration-thickness: 1px;
+  text-underline-offset: 2px;
+}
+
+a:hover {
+  color: var(--accent);
+}
+
+a:focus-visible,
+button:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+  border-radius: 2px;
+}
+
+code,
+kbd,
+samp {
+  font-family: var(--font-mono);
+  font-size: 0.875em;
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  padding: 0.06em 0.32em;
+  white-space: nowrap;
+}
+
+pre {
+  font-family: var(--font-mono);
+  font-size: 0.85rem;
+  line-height: 1.55;
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: 0.85rem 1rem;
+  overflow-x: auto;
+  margin: 1rem 0;
+}
+
+pre code {
+  background: none;
+  border: 0;
+  padding: 0;
+  font-size: inherit;
+  white-space: pre;
+}
+
+hr {
+  border: 0;
+  border-top: 1px solid var(--border);
+  margin: 2.5rem 0;
+}
+
+/* --------------------------------------------------------------------------
+   Layout
+   -------------------------------------------------------------------------- */
+
+.layout {
+  display: grid;
+  grid-template-columns: var(--sidebar-width) minmax(0, 1fr);
+  min-height: 100vh;
+}
+
+.sidebar {
+  position: sticky;
+  top: 0;
+  align-self: start;
+  height: 100vh;
+  overflow-y: auto;
+  padding: 1.6rem 1.1rem 2rem;
+  background: var(--surface);
+  border-right: 1px solid var(--border);
+}
+
+main {
+  width: 100%;
+  max-width: var(--content-width);
+  padding: 2.6rem 2rem 5rem;
+  margin: 0 auto;
+}
+
+/* --------------------------------------------------------------------------
+   Sidebar
+   -------------------------------------------------------------------------- */
+
+.brand {
+  display: flex;
+  align-items: center;
+  gap: 0.65rem;
+  margin-bottom: 1.5rem;
+}
+
+.brand-mark {
+  display: grid;
+  place-items: center;
+  width: 2rem;
+  height: 2rem;
+  border-radius: var(--radius-sm);
+  background: var(--accent);
+  color: #fff;
+  font-family: var(--font-mono);
+  font-size: 0.85rem;
+  font-weight: 600;
+  letter-spacing: -0.02em;
+}
+
+.brand-name {
+  display: flex;
+  flex-direction: column;
+  font-size: 0.95rem;
+  font-weight: 600;
+  line-height: 1.2;
+}
+
+.brand-sub {
+  font-size: 0.72rem;
+  font-weight: 500;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--faint);
+}
+
+.nav {
+  list-style: none;
+  margin: 0 0 1.5rem;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.1rem;
+}
+
+.nav a {
+  display: block;
+  padding: 0.34rem 0.6rem;
+  border-radius: var(--radius-sm);
+  color: var(--text);
+  text-decoration: none;
+  font-size: 0.9rem;
+}
+
+.nav a:hover {
+  background: var(--surface-2);
+}
+
+.nav a[aria-current="page"] {
+  background: var(--accent-soft);
+  color: var(--accent-text);
+  font-weight: 600;
+}
+
+.nav .nav-group {
+  margin-top: 0.9rem;
+  padding: 0 0.6rem 0.25rem;
+  font-size: 0.7rem;
+  letter-spacing: 0.09em;
+  text-transform: uppercase;
+  color: var(--faint);
+}
+
+.sidebar-meta {
+  padding-top: 1rem;
+  border-top: 1px solid var(--border);
+  font-size: 0.78rem;
+  color: var(--muted);
+}
+
+.sidebar-meta p {
+  margin: 0 0 0.4rem;
+}
+
+/* --------------------------------------------------------------------------
+   Page header
+   -------------------------------------------------------------------------- */
+
+.eyebrow {
+  margin: 0 0 0.4rem;
+  font-size: 0.72rem;
+  font-weight: 600;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--accent);
+}
+
+h1 {
+  margin: 0 0 0.6rem;
+  font-size: 2rem;
+  line-height: 1.18;
+  letter-spacing: -0.02em;
+  font-weight: 650;
+}
+
+.lede {
+  margin: 0 0 1.4rem;
+  font-size: 1.05rem;
+  color: var(--muted);
+  max-width: 44rem;
+}
+
+.meta-strip {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem 1.6rem;
+  margin: 0 0 2rem;
+  padding: 0.85rem 1rem;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  font-size: 0.82rem;
+}
+
+.meta-strip div {
+  display: flex;
+  gap: 0.4rem;
+  align-items: baseline;
+}
+
+.meta-strip dt {
+  color: var(--faint);
+  font-size: 0.72rem;
+  letter-spacing: 0.07em;
+  text-transform: uppercase;
+}
+
+.meta-strip dd {
+  margin: 0;
+  font-weight: 500;
+}
+
+/* --------------------------------------------------------------------------
+   Headings and sections
+   -------------------------------------------------------------------------- */
+
+h2 {
+  margin: 3rem 0 0.9rem;
+  padding-top: 1.4rem;
+  border-top: 1px solid var(--border);
+  font-size: 1.35rem;
+  line-height: 1.25;
+  letter-spacing: -0.01em;
+  font-weight: 650;
+  scroll-margin-top: 1rem;
+}
+
+h3 {
+  margin: 2rem 0 0.6rem;
+  font-size: 1.08rem;
+  font-weight: 650;
+  scroll-margin-top: 1rem;
+}
+
+h4 {
+  margin: 1.4rem 0 0.4rem;
+  font-size: 0.95rem;
+  font-weight: 650;
+  color: var(--muted);
+  letter-spacing: 0.01em;
+}
+
+h2:first-of-type {
+  border-top: 0;
+  padding-top: 0;
+}
+
+.anchor {
+  margin-left: 0.4rem;
+  color: var(--faint);
+  text-decoration: none;
+  font-weight: 400;
+  opacity: 0;
+  transition: opacity 0.12s ease;
+}
+
+h2:hover .anchor,
+h3:hover .anchor,
+.anchor:focus-visible {
+  opacity: 1;
+}
+
+p,
+ul,
+ol {
+  margin: 0 0 0.95rem;
+}
+
+li {
+  margin-bottom: 0.3rem;
+}
+
+ul,
+ol {
+  padding-left: 1.4rem;
+}
+
+strong {
+  font-weight: 650;
+}
+
+/* --------------------------------------------------------------------------
+   Tables — the normative core of every specification
+   -------------------------------------------------------------------------- */
+
+.table-wrap {
+  margin: 0 0 1.5rem;
+  overflow-x: auto;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface);
+}
+
+table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.86rem;
+  line-height: 1.5;
+}
+
+caption {
+  caption-side: top;
+  text-align: left;
+  padding: 0.7rem 0.85rem;
+  font-size: 0.78rem;
+  color: var(--muted);
+  border-bottom: 1px solid var(--border);
+  background: var(--surface-2);
+}
+
+caption strong {
+  color: var(--text);
+}
+
+th,
+td {
+  text-align: left;
+  vertical-align: top;
+  padding: 0.55rem 0.75rem;
+  border-bottom: 1px solid var(--border);
+}
+
+thead th {
+  background: var(--surface-2);
+  font-size: 0.72rem;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--muted);
+  white-space: nowrap;
+  border-bottom: 1px solid var(--border-strong);
+}
+
+tbody tr:last-child td {
+  border-bottom: 0;
+}
+
+tbody tr:hover {
+  background: var(--surface-2);
+}
+
+td code,
+th code {
+  white-space: nowrap;
+}
+
+.ids {
+  font-family: var(--font-mono);
+  font-size: 0.8rem;
+  white-space: nowrap;
+  color: var(--accent-text);
+}
+
+.empty {
+  padding: 1.4rem 0.85rem;
+  text-align: center;
+  color: var(--faint);
+  font-style: italic;
+}
+
+/* --------------------------------------------------------------------------
+   Badges
+   -------------------------------------------------------------------------- */
+
+.badge {
+  display: inline-block;
+  padding: 0.1rem 0.45rem;
+  border-radius: 100px;
+  border: 1px solid transparent;
+  font-size: 0.7rem;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  white-space: nowrap;
+  line-height: 1.5;
+}
+
+.badge.proposed {
+  color: var(--status-proposed);
+  background: var(--status-proposed-bg);
+  border-color: var(--status-proposed);
+}
+
+.badge.accepted,
+.badge.settled {
+  color: var(--status-accepted);
+  background: var(--status-accepted-bg);
+  border-color: var(--status-accepted);
+}
+
+.badge.superseded {
+  color: var(--status-superseded);
+  background: var(--status-superseded-bg);
+  border-color: var(--status-superseded);
+}
+
+.badge.withdrawn {
+  color: var(--status-withdrawn);
+  background: var(--status-withdrawn-bg);
+  border-color: var(--status-withdrawn);
+}
+
+.badge.open,
+.badge.draft {
+  color: var(--status-open);
+  background: var(--status-open-bg);
+  border-color: var(--status-open);
+}
+
+/* --------------------------------------------------------------------------
+   Callouts
+   -------------------------------------------------------------------------- */
+
+.callout {
+  margin: 1.2rem 0;
+  padding: 0.85rem 1rem;
+  border-left: 3px solid var(--accent);
+  border-radius: 0 var(--radius) var(--radius) 0;
+  background: var(--accent-soft);
+  font-size: 0.92rem;
+}
+
+.callout > :last-child {
+  margin-bottom: 0;
+}
+
+.callout-title {
+  display: block;
+  margin-bottom: 0.25rem;
+  font-size: 0.72rem;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--accent-text);
+}
+
+.callout.warning {
+  border-left-color: var(--status-proposed);
+  background: var(--status-proposed-bg);
+}
+
+.callout.warning .callout-title {
+  color: var(--status-proposed);
+}
+
+.callout.stop {
+  border-left-color: var(--status-withdrawn);
+  background: var(--status-withdrawn-bg);
+}
+
+.callout.stop .callout-title {
+  color: var(--status-withdrawn);
+}
+
+/* Placeholder text inside templates — visibly not real content. */
+.placeholder {
+  color: var(--faint);
+  font-style: italic;
+}
+
+/* --------------------------------------------------------------------------
+   On-page table of contents
+   -------------------------------------------------------------------------- */
+
+.on-this-page {
+  margin: 0 0 2rem;
+  padding: 0.85rem 1rem;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  font-size: 0.84rem;
+}
+
+.on-this-page p {
+  margin: 0 0 0.4rem;
+  font-size: 0.7rem;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--faint);
+}
+
+.on-this-page ol {
+  margin: 0;
+  padding-left: 1.2rem;
+  columns: 2;
+  column-gap: 1.5rem;
+}
+
+.on-this-page li {
+  margin-bottom: 0.15rem;
+  break-inside: avoid;
+}
+
+.on-this-page li.is-subheading {
+  margin-left: 0.9rem;
+  font-size: 0.95em;
+}
+
+.on-this-page a {
+  text-decoration: none;
+}
+
+/* --------------------------------------------------------------------------
+   Diagrams
+   -------------------------------------------------------------------------- */
+
+pre.mermaid {
+  margin: 1.2rem 0 1.6rem;
+  padding: 1.2rem;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  text-align: center;
+  overflow-x: auto;
+}
+
+pre.mermaid.mermaid-rendered {
+  color: inherit;
+}
+
+pre.mermaid[data-processed="true"] {
+  white-space: normal;
+}
+
+.diagram-fallback {
+  margin: 1.2rem 0 1.6rem;
+  padding: 0.9rem 1rem;
+  border: 1px dashed var(--border-strong);
+  border-radius: var(--radius);
+  background: var(--surface-2);
+  font-size: 0.85rem;
+  color: var(--muted);
+}
+
+.diagram-fallback > :last-child {
+  margin-bottom: 0;
+}
+
+.diagram-fallback details {
+  margin-top: 0.5rem;
+}
+
+.diagram-fallback summary {
+  cursor: pointer;
+  font-size: 0.8rem;
+}
+
+/* --------------------------------------------------------------------------
+   Page footer
+   -------------------------------------------------------------------------- */
+
+.page-footer {
+  margin-top: 4rem;
+  padding-top: 1.2rem;
+  border-top: 1px solid var(--border);
+  font-size: 0.8rem;
+  color: var(--faint);
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem 1.5rem;
+  justify-content: space-between;
+}
+
+/* --------------------------------------------------------------------------
+   Responsive
+   -------------------------------------------------------------------------- */
+
+@media (max-width: 60rem) {
+  .layout {
+    grid-template-columns: 1fr;
+  }
+
+  .sidebar {
+    position: static;
+    height: auto;
+    border-right: 0;
+    border-bottom: 1px solid var(--border);
+    padding: 1rem 1rem 0.8rem;
+  }
+
+  .nav {
+    flex-direction: row;
+    flex-wrap: wrap;
+    margin-bottom: 0.9rem;
+  }
+
+  .nav .nav-group {
+    width: 100%;
+    margin-top: 0.4rem;
+  }
+
+  .sidebar-meta {
+    display: none;
+  }
+
+  main {
+    padding: 1.6rem 1rem 3rem;
+  }
+
+  h1 {
+    font-size: 1.6rem;
+  }
+
+  .on-this-page ol {
+    columns: 1;
+  }
+}
+
+@media (max-width: 26rem) {
+  body {
+    font-size: 15px;
+  }
+
+  h1 {
+    font-size: 1.4rem;
+  }
+
+  .meta-strip {
+    gap: 0.3rem 1rem;
+  }
+}
+
+/* --------------------------------------------------------------------------
+   Print — the spec is a reviewable document
+   -------------------------------------------------------------------------- */
+
+@media print {
+  :root {
+    --bg: #fff;
+    --surface: #fff;
+    --surface-2: #f4f4f2;
+    --text: #000;
+    --muted: #333;
+    --border: #bbb;
+    --border-strong: #888;
+  }
+
+  body {
+    font-size: 10.5pt;
+    line-height: 1.45;
+  }
+
+  .sidebar,
+  .skip-link,
+  .on-this-page {
+    display: none;
+  }
+
+  .layout {
+    display: block;
+  }
+
+  main {
+    max-width: none;
+    padding: 0;
+  }
+
+  h2,
+  h3 {
+    break-after: avoid;
+  }
+
+  table,
+  pre,
+  .callout,
+  pre.mermaid {
+    break-inside: avoid;
+  }
+
+  thead {
+    display: table-header-group;
+  }
+
+  a {
+    color: #000;
+    text-decoration: none;
+  }
+
+  .page-footer {
+    margin-top: 2rem;
+  }
+}

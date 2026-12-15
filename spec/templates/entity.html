@@ -1,0 +1,306 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Entity specification template — shuttle_async</title>
+  <meta name="description" content="Blank entity specification: every required section, in the required order.">
+  <link rel="stylesheet" href="../assets/spec.css">
+</head>
+<body>
+  <a class="skip-link" href="#content">Skip to content</a>
+
+  <div class="layout">
+    <aside class="sidebar">
+      <div class="brand">
+        <span class="brand-mark">sa</span>
+        <span class="brand-name">shuttle_async<span class="brand-sub">specification</span></span>
+      </div>
+
+      <nav aria-label="Specification pages">
+        <ol class="nav">
+          <li><a href="../index.html">Overview</a></li>
+          <li><a href="../conventions.html">Conventions</a></li>
+          <li><a href="../glossary.html">Glossary</a></li>
+          <li><a href="../rules.html">Rule register</a></li>
+          <li><a href="../adr/0001-specification-format.html">Decisions</a></li>
+        </ol>
+        <p class="nav-group">Templates</p>
+        <ol class="nav">
+          <li><a href="entity.html">Entity specification</a></li>
+          <li><a href="decision.html">Decision record</a></li>
+        </ol>
+      </nav>
+
+      <div class="sidebar-meta">
+        <p><strong>Template</strong></p>
+        <p>Never normative. Copy to <code>spec/entities/&lt;slug&gt;.html</code>.</p>
+      </div>
+    </aside>
+
+    <main id="content">
+      <header>
+        <p class="eyebrow">Template</p>
+        <h1>Entity specification</h1>
+        <p class="lede">
+          The required shape of one API entity, in the required order. Copy the file to
+          <code>spec/entities/&lt;slug&gt;.html</code>, replace every placeholder, and delete the
+          guidance comments. A section that does not apply stays and says “none” — an absent
+          section is an omission, not a choice.
+        </p>
+        <dl class="meta-strip">
+          <div><dt>Document</dt><dd>SPEC-TPL-ENTITY</dd></div>
+          <div><dt>Status</dt><dd><span class="badge accepted">accepted</span></dd></div>
+          <div><dt>Governed by</dt><dd><a href="../conventions.html#entity-anatomy">SPEC-CONV §Anatomy</a></dd></div>
+        </dl>
+      </header>
+
+      <!-- ==================================================================
+           SECTION 1 — Header and meta strip.
+           The document ID is the entity's area code plus a sequence number.
+           Related rules cite the register; related decisions cite the ADR.
+           ================================================================== -->
+      <h2 id="scope">Scope and non-goals</h2>
+      <p class="placeholder">
+        One paragraph: what this entity decides. Then an explicit list of what it does not decide,
+        naming the entity that does.
+      </p>
+      <ul>
+        <li class="placeholder">Decides: …</li>
+        <li class="placeholder">Does not decide: … (see <code>spec/entities/…</code>)</li>
+      </ul>
+
+      <h2 id="api">API surface</h2>
+      <p class="placeholder">
+        Signatures with their semantics. A declaration without behaviour is not a specification:
+        state what the call does, what it returns, and what it guarantees.
+      </p>
+      <pre><code>// Placeholder — replace with the real signature and the contract it carries.
+template&lt;typename T&gt;
+class Entity {
+public:
+  [[nodiscard]] Status operation() noexcept;
+};</code></pre>
+
+      <h2 id="model">Conceptual model</h2>
+      <p class="placeholder">
+        The nouns this page uses, and who owns whom. The diagram answers one question: what keeps
+        what alive.
+      </p>
+      <pre class="mermaid">
+flowchart LR
+    owner["Owner"] --> entity["Entity"]
+    entity --> resource["Resource"]
+      </pre>
+
+      <h2 id="states">State model</h2>
+
+      <h3 id="state-set">States</h3>
+      <div class="table-wrap">
+        <table>
+          <caption>Every state, with its meaning and what an observer can see in it.</caption>
+          <thead>
+            <tr>
+              <th scope="col">State</th>
+              <th scope="col">Meaning</th>
+              <th scope="col">Observable</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td><code>Initial</code></td>
+              <td class="placeholder">…</td>
+              <td class="placeholder">…</td>
+            </tr>
+            <tr>
+              <td><code>Final</code></td>
+              <td class="placeholder">…</td>
+              <td class="placeholder">…</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+
+      <h3 id="transitions">Transitions</h3>
+      <p class="placeholder">
+        Normative. One row per event; every row names exactly one linearization point, including
+        the atomic operation and its memory ordering.
+      </p>
+      <div class="table-wrap">
+        <table>
+          <caption>Transition table — the normative element of the state model.</caption>
+          <thead>
+            <tr>
+              <th scope="col">ID</th>
+              <th scope="col">From</th>
+              <th scope="col">Event</th>
+              <th scope="col">Guard</th>
+              <th scope="col">Effect</th>
+              <th scope="col">To</th>
+              <th scope="col">Linearization point</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td class="ids">TR-001</td>
+              <td><code>[*]</code></td>
+              <td class="placeholder">…</td>
+              <td class="placeholder">…</td>
+              <td class="placeholder">…</td>
+              <td><code>Initial</code></td>
+              <td class="placeholder">…</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+
+      <pre class="mermaid">
+stateDiagram-v2
+    [*] --> Initial: create
+    Initial --> Final: complete
+    Final --> [*]
+      </pre>
+
+      <h2 id="invariants">Invariants</h2>
+      <p class="placeholder">
+        Predicates over named variables, true in every reachable state. Each names the failure it
+        prevents and where it is enforced.
+      </p>
+      <div class="table-wrap">
+        <table>
+          <caption>Invariants.</caption>
+          <thead>
+            <tr>
+              <th scope="col">ID</th>
+              <th scope="col">Statement</th>
+              <th scope="col">Rationale</th>
+              <th scope="col">Enforcement</th>
+              <th scope="col">Status</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td class="ids">INV-AREA-001</td>
+              <td class="placeholder">…</td>
+              <td class="placeholder">…</td>
+              <td class="placeholder">…</td>
+              <td><span class="badge proposed">proposed</span></td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+
+      <h2 id="operations">Operations</h2>
+      <p class="placeholder">
+        One subsection per operation. Preconditions, postconditions, the exhaustive error
+        taxonomy, thread safety, and the memory ordering the caller must respect.
+      </p>
+
+      <h3 id="op-example">operation()</h3>
+      <div class="table-wrap">
+        <table>
+          <caption>Contract of <code>operation()</code>.</caption>
+          <thead>
+            <tr>
+              <th scope="col">Kind</th>
+              <th scope="col">ID</th>
+              <th scope="col">Statement</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr><td>Precondition</td><td class="ids">PR-OPERATION-01</td><td class="placeholder">…</td></tr>
+            <tr><td>Postcondition</td><td class="ids">PO-OPERATION-01</td><td class="placeholder">…</td></tr>
+            <tr><td>Error</td><td class="ids">—</td><td class="placeholder">… (each error value, and when it is produced)</td></tr>
+            <tr><td>Thread safety</td><td class="ids">—</td><td class="placeholder">… (which threads may call it, concurrently or not)</td></tr>
+          </tbody>
+        </table>
+      </div>
+
+      <h2 id="lifetime">Lifetime and ownership</h2>
+      <p class="placeholder">
+        Who destroys what, and when. Which handles are non-owning and how long the caller must keep
+        the target alive. What happens to outstanding work at destruction.
+      </p>
+
+      <h2 id="memory-model">Memory model</h2>
+      <p class="placeholder">
+        Named happens-before edges. For each hand-off: the two accesses, the synchronizes-with
+        relation, and the required ordering. “Thread-safe” alone is not a statement.
+      </p>
+      <div class="table-wrap">
+        <table>
+          <caption>Cross-thread edges.</caption>
+          <thead>
+            <tr>
+              <th scope="col">Writes</th>
+              <th scope="col">Reads</th>
+              <th scope="col">Relation</th>
+              <th scope="col">Ordering</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td class="placeholder">…</td>
+              <td class="placeholder">…</td>
+              <td class="placeholder">…</td>
+              <td class="placeholder">…</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+
+      <h2 id="open-questions">Open questions</h2>
+      <div class="table-wrap">
+        <table>
+          <caption>Unresolved decisions. A question is never presented as settled.</caption>
+          <thead>
+            <tr>
+              <th scope="col">ID</th>
+              <th scope="col">Question</th>
+              <th scope="col">State of discussion</th>
+              <th scope="col">Status</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td class="ids">QT-001</td>
+              <td class="placeholder">…</td>
+              <td class="placeholder">…</td>
+              <td><span class="badge open">open</span></td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+
+      <h2 id="change-log">Change log</h2>
+      <div class="table-wrap">
+        <table>
+          <caption>Revisions of this specification.</caption>
+          <thead>
+            <tr>
+              <th scope="col">Rev</th>
+              <th scope="col">Change</th>
+              <th scope="col">Approved</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td>1</td>
+              <td class="placeholder">Initial draft.</td>
+              <td><span class="badge proposed">proposed</span></td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+
+      <footer class="page-footer">
+        <span>shuttle_async — specification</span>
+        <span>SPEC-TPL-ENTITY</span>
+      </footer>
+    </main>
+  </div>
+
+  <script src="../assets/vendor/mermaid.min.js"></script>
+  <script src="../assets/spec.js"></script>
+</body>
+</html>
