@@ -1,0 +1,396 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Specification conventions — shuttle_async</title>
+  <meta name="description" content="The normative format contract for every specification document in this repository.">
+  <link rel="stylesheet" href="assets/spec.css">
+</head>
+<body>
+  <a class="skip-link" href="#content">Skip to content</a>
+
+  <div class="layout">
+    <aside class="sidebar">
+      <div class="brand">
+        <span class="brand-mark">sa</span>
+        <span class="brand-name">shuttle_async<span class="brand-sub">specification</span></span>
+      </div>
+
+      <nav aria-label="Specification pages">
+        <ol class="nav">
+          <li><a href="index.html">Overview</a></li>
+          <li><a href="conventions.html">Conventions</a></li>
+          <li><a href="glossary.html">Glossary</a></li>
+          <li><a href="rules.html">Rule register</a></li>
+          <li><a href="adr/0001-specification-format.html">Decisions</a></li>
+        </ol>
+        <p class="nav-group">Templates</p>
+        <ol class="nav">
+          <li><a href="templates/entity.html">Entity specification</a></li>
+          <li><a href="templates/decision.html">Decision record</a></li>
+        </ol>
+      </nav>
+
+      <div class="sidebar-meta">
+        <p><strong>Format contract</strong></p>
+        <p>Normative for all pages under <code>spec/</code>.</p>
+      </div>
+    </aside>
+
+    <main id="content">
+      <header>
+        <p class="eyebrow">Format contract</p>
+        <h1>Specification conventions</h1>
+        <p class="lede">
+          How every specification in this repository is written, identified, reviewed, and
+          approved. A page that does not conform to this contract is not a specification, and
+          review of such a page starts with its form rather than its content.
+        </p>
+        <dl class="meta-strip">
+          <div><dt>Document</dt><dd>SPEC-CONV</dd></div>
+          <div><dt>Status</dt><dd><span class="badge accepted">accepted</span></dd></div>
+          <div><dt>Revision</dt><dd>1</dd></div>
+          <div><dt>Decided by</dt><dd><a href="adr/0001-specification-format.html">ADR-0001</a></dd></div>
+        </dl>
+      </header>
+
+      <h2 id="scope">Scope and authority</h2>
+      <p>
+        This page is normative for every document under <code>spec/</code>. It fixes four things
+        and nothing else:
+      </p>
+      <ul>
+        <li>the structure of a specification page, so that two specifications can be compared section by section;</li>
+        <li>the identifier scheme, so that a statement can be cited from a review comment, a commit message, or a source comment without ambiguity;</li>
+        <li>the status vocabulary and the approval procedure, so that nothing enters the design without the owner's decision;</li>
+        <li>the meaning of the formal elements — states, transitions, invariants, obligations — so that every page uses them in the same sense.</li>
+      </ul>
+      <p>
+        It deliberately says nothing about coroutine behaviour. Every statement about the library
+        belongs either to an entity specification under <code>spec/entities/</code> or to the
+        <a href="rules.html">rule register</a>.
+      </p>
+
+      <h2 id="normative-language">Normative language</h2>
+      <p>
+        The keywords <strong>MUST</strong>, <strong>MUST NOT</strong>, <strong>SHOULD</strong>,
+        <strong>SHOULD NOT</strong> and <strong>MAY</strong> carry the meaning defined by RFC 2119.
+        In this repository they are reserved, and the reservation is strict:
+      </p>
+      <ul>
+        <li>A keyword MUST appear only inside an invariant, a rule statement, a precondition, a postcondition, or a transition guard.</li>
+        <li>Ordinary prose MUST NOT use them, in any casing. Prose that needs the idea says “is required to”, “is expected to”, “is permitted to”.</li>
+        <li>If a sentence carrying a keyword cannot be assigned a stable identifier, the sentence is not yet ready to be normative — it belongs under <em>Open questions</em>.</li>
+      </ul>
+
+      <h2 id="document-kinds">Document kinds and locations</h2>
+      <div class="table-wrap">
+        <table>
+          <caption>The six kinds of page, and the invariants of their location.</caption>
+          <thead>
+            <tr>
+              <th scope="col">Kind</th>
+              <th scope="col">Location</th>
+              <th scope="col">Purpose</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td>Registry page</td>
+              <td><code>spec/index.html</code></td>
+              <td>The map: what exists, what is pending, how to navigate.</td>
+            </tr>
+            <tr>
+              <td>Format contract</td>
+              <td><code>spec/conventions.html</code></td>
+              <td>This page. Normative for form.</td>
+            </tr>
+            <tr>
+              <td>Register</td>
+              <td><code>spec/rules.html</code>, <code>spec/glossary.html</code></td>
+              <td>Append-mostly tables of rules and of settled vocabulary.</td>
+            </tr>
+            <tr>
+              <td>Entity specification</td>
+              <td><code>spec/entities/&lt;slug&gt;.html</code></td>
+              <td>The formal model of one API entity.</td>
+            </tr>
+            <tr>
+              <td>Decision record</td>
+              <td><code>spec/adr/&lt;nnnn&gt;-&lt;slug&gt;.html</code></td>
+              <td>Why a choice was made, and what it costs.</td>
+            </tr>
+            <tr>
+              <td>Template</td>
+              <td><code>spec/templates/*.html</code></td>
+              <td>A blank page of the above kinds. Never normative, never cited as authority.</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+      <p>
+        <em>Slug</em> is the kebab-case form of the entity's C++ name: <code>StateWord</code>
+        becomes <code>state-word.html</code>, <code>CoroutineScope</code> becomes
+        <code>coroutine-scope.html</code>. One entity per file. File names are identifiers in
+        their own right: renaming one breaks every reference, so a rename is itself a decision
+        record.
+      </p>
+
+      <h2 id="identifiers">Identifiers</h2>
+      <p>
+        Every checkable statement carries an identifier. The identifier is the unit of citation,
+        of approval, and of supersession; the prose around it may be rewritten freely as long as
+        the statement's meaning is unchanged.
+      </p>
+      <div class="table-wrap">
+        <table>
+          <caption>Identifier prefixes. The <code>&lt;AREA&gt;</code> token is assigned once per entity or subject area.</caption>
+          <thead>
+            <tr>
+              <th scope="col">Prefix</th>
+              <th scope="col">Refers to</th>
+              <th scope="col">Example</th>
+              <th scope="col">Scope of uniqueness</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr><td><code>INV-&lt;AREA&gt;-&lt;NNN&gt;</code></td><td>Invariant</td><td><code>INV-TASK-001</code></td><td>Repository</td></tr>
+            <tr><td><code>R-&lt;AREA&gt;-&lt;NNN&gt;</code></td><td>Rule in the register</td><td><code>R-EXEC-004</code></td><td>Repository</td></tr>
+            <tr><td><code>TR-&lt;NNN&gt;</code></td><td>Transition in a state model</td><td><code>TR-014</code></td><td>The owning page</td></tr>
+            <tr><td><code>PR-&lt;OP&gt;-&lt;NNN&gt;</code></td><td>Precondition of an operation</td><td><code>PR-EXECUTE-02</code></td><td>The owning page</td></tr>
+            <tr><td><code>PO-&lt;OP&gt;-&lt;NNN&gt;</code></td><td>Postcondition of an operation</td><td><code>PO-EXECUTE-03</code></td><td>The owning page</td></tr>
+            <tr><td><code>QT-&lt;NNN&gt;</code></td><td>Open question</td><td><code>QT-007</code></td><td>The owning page</td></tr>
+            <tr><td><code>ADR-&lt;NNNN&gt;</code></td><td>Decision record</td><td><code>ADR-0001</code></td><td>Repository</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <p>
+        Rules of allocation, in the order they matter:
+      </p>
+      <ul>
+        <li>Identifiers are allocated in ascending order and never reused, never renumbered, never repurposed. A retired identifier stays retired forever, even if the statement it named is deleted.</li>
+        <li>A change that alters the meaning of a statement allocates a <em>new</em> identifier and marks the old one <span class="badge superseded">superseded</span> with a link to the replacement.</li>
+        <li>A change that does not alter meaning — a typo, a tighter phrasing, a broken link — keeps the identifier and increments the revision.</li>
+        <li>Cross-page references use the identifier alone, without the page title: “see <code>INV-TASK-004</code>”, not “see the task page”.</li>
+      </ul>
+
+      <h2 id="status-and-approval">Status and approval</h2>
+      <p>
+        Every invariant, rule and decision record carries a status and a revision. The status
+        vocabulary is closed:
+      </p>
+      <div class="table-wrap">
+        <table>
+          <caption>Status values. Only <span class="badge accepted">accepted</span> items constrain the design.</caption>
+          <thead>
+            <tr>
+              <th scope="col">Status</th>
+              <th scope="col">Meaning</th>
+              <th scope="col">May be implemented against</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr><td><span class="badge proposed">proposed</span></td><td>Drafted and awaiting the owner's decision. May still be withdrawn outright.</td><td>No</td></tr>
+            <tr><td><span class="badge accepted">accepted</span></td><td>Approved by the owner. In force.</td><td>Yes</td></tr>
+            <tr><td><span class="badge superseded">superseded</span></td><td>Replaced by a later item, which is named in the row. Historical record only.</td><td>No</td></tr>
+            <tr><td><span class="badge withdrawn">withdrawn</span></td><td>Rejected or retracted without replacement. Historical record only.</td><td>No</td></tr>
+          </tbody>
+        </table>
+      </div>
+
+      <p>
+        The approval procedure exists because a specification that quietly absorbs unapproved
+        design is worse than no specification: it records decisions nobody made.
+      </p>
+      <ul>
+        <li>Any content drafted with assistance enters the repository as <span class="badge proposed">proposed</span>. It is never accepted on its own authority.</li>
+        <li>Only the repository owner transitions an item to <span class="badge accepted">accepted</span>. Acceptance is recorded by changing the status and incrementing the revision; the change log names what was approved.</li>
+        <li>A proposal is never silently rewritten into something the owner did not see. If a proposal changes after review, it is re-proposed with a new revision and the change is described.</li>
+        <li>Withdrawing is a first-class outcome and leaves the text in place, so that the same idea is not re-proposed by mistake.</li>
+      </ul>
+
+      <pre class="mermaid">
+stateDiagram-v2
+    [*] --> proposed: drafted
+    proposed --> accepted: owner approves
+    proposed --> withdrawn: owner rejects
+    accepted --> superseded: replaced by a new item
+    accepted --> withdrawn: retracted
+    superseded --> [*]
+    withdrawn --> [*]
+      </pre>
+
+      <h2 id="entity-anatomy">Anatomy of an entity specification</h2>
+      <p>
+        Sections appear in this order, with these headings. A section that does not apply is kept
+        and says so explicitly — “none” is a statement, an absent section is an omission.
+      </p>
+      <div class="table-wrap">
+        <table>
+          <caption>Required sections of <code>spec/entities/&lt;slug&gt;.html</code>.</caption>
+          <thead>
+            <tr>
+              <th scope="col">#</th>
+              <th scope="col">Section</th>
+              <th scope="col">Contains</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr><td>1</td><td>Header and meta strip</td><td>Entity name, document ID, status, revision, related rules and decisions.</td></tr>
+            <tr><td>2</td><td>Scope and non-goals</td><td>What this entity decides, and explicitly what belongs to another entity.</td></tr>
+            <tr><td>3</td><td>API surface</td><td>Signatures and their semantics — not only declarations. Behaviour is stated, not implied.</td></tr>
+            <tr><td>4</td><td>Conceptual model</td><td>Ownership and lifetime as a graph, plus the nouns the rest of the page uses.</td></tr>
+            <tr><td>5</td><td>State model</td><td>States with meanings, a diagram, and the normative transition table.</td></tr>
+            <tr><td>6</td><td>Invariants</td><td>Numbered predicates that hold in every reachable state.</td></tr>
+            <tr><td>7</td><td>Operations</td><td>Per operation: preconditions, postconditions, error taxonomy, thread safety.</td></tr>
+            <tr><td>8</td><td>Lifetime and ownership</td><td>Who destroys what, when, and which handles are non-owning.</td></tr>
+            <tr><td>9</td><td>Memory model</td><td>Happens-before edges and the required atomic orderings, named individually.</td></tr>
+            <tr><td>10</td><td>Open questions</td><td>Unresolved decisions, each with an identifier and a status.</td></tr>
+            <tr><td>11</td><td>Change log</td><td>Revision, date of approval, what changed, who approved.</td></tr>
+          </tbody>
+        </table>
+      </div>
+
+      <h2 id="formal-elements">Formal elements</h2>
+
+      <h3 id="states">States</h3>
+      <p>
+        A state model describes exactly one owner — one object, one control block, one slot — never
+        a group of them. Every state has a name, a one-sentence meaning, and, where the distinction
+        matters to a reviewer, the observation that is possible in it. State names are
+        <code>CamelCase</code> and match the enumeration in the eventual implementation.
+      </p>
+
+      <h3 id="transitions">Transitions</h3>
+      <p>
+        The transition table is the normative element of a state model. The diagram is derived
+        from it and adds nothing. Each row has exactly these columns:
+      </p>
+      <div class="table-wrap">
+        <table>
+          <caption>Column semantics. Every transition names one linearization point.</caption>
+          <thead>
+            <tr>
+              <th scope="col">Column</th>
+              <th scope="col">Meaning</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr><td><code>ID</code></td><td><code>TR-NNN</code>, unique within the page.</td></tr>
+            <tr><td><code>From</code></td><td>The state in which the event is observed, or <code>[*]</code> for creation.</td></tr>
+            <tr><td><code>Event</code></td><td>The stimulus: a call, a completion, a cancellation request, a timer.</td></tr>
+            <tr><td><code>Guard</code></td><td>A predicate that must hold for the transition to be taken. “—” when unconditional.</td></tr>
+            <tr><td><code>Effect</code></td><td>State made observable: what is stored, published, or woken.</td></tr>
+            <tr><td><code>To</code></td><td>The resulting state.</td></tr>
+            <tr><td><code>Linearization point</code></td><td>The single atomic action at which the transition becomes observable, named precisely — the operation, its memory order, and what it competes with.</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <p>
+        A transition without a named linearization point is a race described as a design. It is
+        not acceptable in a <span class="badge accepted">accepted</span> page.
+      </p>
+
+      <h3 id="invariants">Invariants</h3>
+      <p>
+        An invariant is a predicate over named variables that holds in every reachable state of
+        the model, at every quiescent observation point, unless the invariant says otherwise. Each
+        invariant states: the predicate; why it exists (the failure it prevents); where it is
+        enforced (the operation or the type that maintains it); and its status. An invariant that
+        is true only under a precondition belongs to that operation's postconditions instead.
+      </p>
+
+      <h3 id="operations">Preconditions, postconditions, errors</h3>
+      <p>
+        For each operation: the preconditions the caller must establish, identified as
+        <code>PR-&lt;OP&gt;-&lt;NNN&gt;</code>; the postconditions it establishes,
+        <code>PO-&lt;OP&gt;-&lt;NNN&gt;</code>; and an exhaustive error taxonomy. Behaviour on
+        violated preconditions is stated explicitly — assertion, error value, or undefined
+        behaviour — because “undefined” is a design decision that must be made, not defaulted to.
+      </p>
+
+      <h3 id="memory-model">Memory model</h3>
+      <p>
+        Threading claims are stated as named edges, not as adjectives. For each cross-thread
+        hand-off the page names the two accesses, the synchronizes-with relation between them, and
+        the required ordering (<code>relaxed</code>, <code>acquire</code>, <code>release</code>,
+        <code>acq_rel</code>, <code>seq_cst</code>). “Thread-safe” alone is not a specification.
+      </p>
+
+      <h2 id="diagrams">Diagrams</h2>
+      <ul>
+        <li>Diagram source is embedded in the page, in a <code>&lt;pre class="mermaid"&gt;</code> block. Mermaid MUST NOT live in a separate <code>.mmd</code> file: one source of truth per fact.</li>
+        <li>The table is normative; the diagram is a derived view. A diagram MUST NOT assert anything the tables do not.</li>
+        <li>Choose the diagram by the question it answers: <code>stateDiagram-v2</code> for a lifecycle, <code>sequenceDiagram</code> for an interleaving and its ordering, <code>flowchart</code> for ownership and destruction, <code>classDiagram</code> for type relationships.</li>
+        <li>Labels are short and in English, as in the prose. A diagram that needs a paragraph of explanation inside it is a table.</li>
+        <li>Diagrams take their colours from the page tokens, so they follow the light and dark schemes; a diagram that is illegible in either scheme is a defect.</li>
+      </ul>
+
+      <h2 id="html-hygiene">HTML and diff hygiene</h2>
+      <p>
+        These pages are reviewed as diffs, so markup that churns obscures design. The rules:
+      </p>
+      <ul>
+        <li>One entity per file. Two-space indentation. UTF-8 with LF line endings.</li>
+        <li>Attributes in the fixed order <code>id</code>, <code>class</code>, then alphabetical; one space between attributes; no trailing whitespace.</li>
+        <li>No inline <code>style</code> attributes and no presentational markup: appearance lives in <code>assets/spec.css</code>, behaviour in <code>assets/spec.js</code>.</li>
+        <li>No generated markup is committed. A table is written, never produced by a script.</li>
+        <li>Reordering rows is a semantic change, because identifiers carry meaning; reordering for aesthetics is a defect.</li>
+        <li>Every page loads only <code>assets/spec.css</code>, <code>assets/spec.js</code> and the vendored diagram engine. No external assets, no webfonts — the pages are read offline, from disk.</li>
+      </ul>
+
+      <h2 id="open-questions">Open questions</h2>
+      <p>
+        An unresolved decision is recorded, never implied. Open questions have their own table on
+        the owning page: <code>QT-NNN</code>, the question as a question, the state of the
+        discussion, and a status of <span class="badge open">open</span> or
+        <span class="badge settled">resolved</span> with a pointer to the item that resolved it.
+        A specification may be <span class="badge accepted">accepted</span> with open questions;
+        it may not be accepted with a question presented as settled.
+      </p>
+
+      <h2 id="prohibitions">What a specification must not do</h2>
+      <div class="callout stop">
+        <span class="callout-title">Prohibited in every specification</span>
+        <ul>
+          <li>Contain implementation beyond signatures and semantics — no bodies, no optimisations, no micro-choices that belong to the code review.</li>
+          <li>Present a proposal as a decision. Anything not approved is <span class="badge proposed">proposed</span>, visibly.</li>
+          <li>Carry a normative sentence without an identifier.</li>
+          <li>Defer behaviour to an external document — a README, a prior header, a chat message. If it constrains the design, it is restated here with an identifier.</li>
+          <li>Describe a race without naming its linearization point and its memory ordering.</li>
+        </ul>
+      </div>
+
+      <h2 id="change-log">Change log</h2>
+      <div class="table-wrap">
+        <table>
+          <caption>Revisions of this contract.</caption>
+          <thead>
+            <tr>
+              <th scope="col">Rev</th>
+              <th scope="col">Change</th>
+              <th scope="col">Approved</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td>1</td>
+              <td>Initial format contract: document kinds, identifier scheme, status and approval procedure, entity anatomy, formal elements, diagram and markup rules.</td>
+              <td><span class="badge accepted">accepted</span> with <a href="adr/0001-specification-format.html">ADR-0001</a></td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+
+      <footer class="page-footer">
+        <span>shuttle_async — specification</span>
+        <span>SPEC-CONV · rev 1</span>
+      </footer>
+    </main>
+  </div>
+
+  <script src="assets/vendor/mermaid.min.js"></script>
+  <script src="assets/spec.js"></script>
+</body>
+</html>

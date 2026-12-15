@@ -1,0 +1,134 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Decision record template — shuttle_async</title>
+  <meta name="description" content="Blank decision record: the choice, the alternatives, the cost accepted.">
+  <link rel="stylesheet" href="../assets/spec.css">
+</head>
+<body>
+  <a class="skip-link" href="#content">Skip to content</a>
+
+  <div class="layout">
+    <aside class="sidebar">
+      <div class="brand">
+        <span class="brand-mark">sa</span>
+        <span class="brand-name">shuttle_async<span class="brand-sub">specification</span></span>
+      </div>
+
+      <nav aria-label="Specification pages">
+        <ol class="nav">
+          <li><a href="../index.html">Overview</a></li>
+          <li><a href="../conventions.html">Conventions</a></li>
+          <li><a href="../glossary.html">Glossary</a></li>
+          <li><a href="../rules.html">Rule register</a></li>
+          <li><a href="../adr/0001-specification-format.html">Decisions</a></li>
+        </ol>
+        <p class="nav-group">Templates</p>
+        <ol class="nav">
+          <li><a href="entity.html">Entity specification</a></li>
+          <li><a href="decision.html">Decision record</a></li>
+        </ol>
+      </nav>
+
+      <div class="sidebar-meta">
+        <p><strong>Template</strong></p>
+        <p>Never normative. Copy to <code>spec/adr/&lt;nnnn&gt;-&lt;slug&gt;.html</code>.</p>
+      </div>
+    </aside>
+
+    <main id="content">
+      <header>
+        <p class="eyebrow">Template</p>
+        <h1>Decision record</h1>
+        <p class="lede">
+          One decision, the alternatives that were rejected, and the cost that was accepted. A
+          decision record is written when the choice is made, not reconstructed afterwards.
+        </p>
+        <dl class="meta-strip">
+          <div><dt>Document</dt><dd>SPEC-TPL-ADR</dd></div>
+          <div><dt>Status</dt><dd><span class="badge accepted">accepted</span></dd></div>
+          <div><dt>Governed by</dt><dd><a href="../conventions.html">SPEC-CONV</a></dd></div>
+        </dl>
+      </header>
+
+      <!-- ==================================================================
+           Header of a real record, for reference:
+
+           <p class="eyebrow">Decision record</p>
+           <h1>Short imperative title</h1>
+           <dl class="meta-strip">
+             <div><dt>Decision</dt><dd>ADR-0002</dd></div>
+             <div><dt>Status</dt><dd><span class="badge accepted">accepted</span></dd></div>
+             <div><dt>Supersedes</dt><dd>—</dd></div>
+             <div><dt>Superseded by</dt><dd>—</dd></div>
+           </dl>
+           ================================================================== -->
+
+      <h2 id="context">Context</h2>
+      <p class="placeholder">
+        The situation that forces a choice: the constraint, the requirement, the defect. Written
+        so that a reader who was not present understands why doing nothing is not an option.
+      </p>
+
+      <h2 id="decision">Decision</h2>
+      <p class="placeholder">
+        The choice made, in the active voice, in one or two sentences. Then the consequences that
+        follow from it, including the constraints it imposes on later work.
+      </p>
+
+      <h2 id="alternatives">Alternatives considered</h2>
+      <p class="placeholder">
+        Each rejected option with the reason it lost. An alternative rejected without a reason is
+        recorded as rejected on preference, not on merit.
+      </p>
+      <div class="table-wrap">
+        <table>
+          <caption>Options weighed, and why each lost.</caption>
+          <thead>
+            <tr>
+              <th scope="col">Option</th>
+              <th scope="col">Advantage</th>
+              <th scope="col">Why not</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td class="placeholder">…</td>
+              <td class="placeholder">…</td>
+              <td class="placeholder">…</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+
+      <h2 id="cost">Accepted cost</h2>
+      <p class="placeholder">
+        What this decision makes harder, slower, or impossible — stated plainly. A decision with no
+        stated cost either was not examined or is not being admitted to.
+      </p>
+
+      <h2 id="consequences">Consequences for the specification</h2>
+      <p class="placeholder">
+        Which documents this decision constrains, which rules it implies, which entity pages must
+        be revised. Cite identifiers.
+      </p>
+
+      <h2 id="revisit">Revisit condition</h2>
+      <p class="placeholder">
+        The observation that would reopen this decision — a measurement, a platform change, a
+        constraint that no longer holds. Without one, a decision becomes folklore.
+      </p>
+
+      <footer class="page-footer">
+        <span>shuttle_async — specification</span>
+        <span>SPEC-TPL-ADR</span>
+      </footer>
+    </main>
+  </div>
+
+  <script src="../assets/vendor/mermaid.min.js"></script>
+  <script src="../assets/spec.js"></script>
+</body>
+</html>

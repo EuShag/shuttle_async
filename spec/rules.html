@@ -1,0 +1,224 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Rule register — shuttle_async</title>
+  <meta name="description" content="The append-mostly register of normative rules that constrain the coroutine API.">
+  <link rel="stylesheet" href="assets/spec.css">
+</head>
+<body>
+  <a class="skip-link" href="#content">Skip to content</a>
+
+  <div class="layout">
+    <aside class="sidebar">
+      <div class="brand">
+        <span class="brand-mark">sa</span>
+        <span class="brand-name">shuttle_async<span class="brand-sub">specification</span></span>
+      </div>
+
+      <nav aria-label="Specification pages">
+        <ol class="nav">
+          <li><a href="index.html">Overview</a></li>
+          <li><a href="conventions.html">Conventions</a></li>
+          <li><a href="glossary.html">Glossary</a></li>
+          <li><a href="rules.html">Rule register</a></li>
+          <li><a href="adr/0001-specification-format.html">Decisions</a></li>
+        </ol>
+        <p class="nav-group">Templates</p>
+        <ol class="nav">
+          <li><a href="templates/entity.html">Entity specification</a></li>
+          <li><a href="templates/decision.html">Decision record</a></li>
+        </ol>
+      </nav>
+
+      <div class="sidebar-meta">
+        <p><strong>Living register</strong></p>
+        <p>Rules are appended as the design is worked out; none are deleted.</p>
+      </div>
+    </aside>
+
+    <main id="content">
+      <header>
+        <p class="eyebrow">Register</p>
+        <h1>Rule register</h1>
+        <p class="lede">
+          Normative rules that outlive the entity that produced them. A rule generalises a
+          decision made while specifying one entity into a constraint on every entity.
+        </p>
+        <dl class="meta-strip">
+          <div><dt>Document</dt><dd>SPEC-RULES</dd></div>
+          <div><dt>Status</dt><dd><span class="badge accepted">living</span></dd></div>
+          <div><dt>Rules</dt><dd>0 accepted · 0 proposed</dd></div>
+          <div><dt>Governed by</dt><dd><a href="conventions.html">SPEC-CONV</a></dd></div>
+        </dl>
+      </header>
+
+      <h2 id="purpose">What belongs here</h2>
+      <p>
+        An <em>invariant</em> describes one entity and lives on that entity's page. A <em>rule</em>
+        describes a constraint that applies beyond the entity where it was discovered — a
+        prohibition, an obligation, a required form. When a design discussion produces a statement
+        that would have stopped the same mistake in three different places, it belongs here rather
+        than in an entity page.
+      </p>
+      <p>
+        The register is append-mostly. Rules are never deleted and never renumbered: an obsolete
+        rule is <span class="badge superseded">superseded</span> or
+        <span class="badge withdrawn">withdrawn</span> and keeps its text, because the history of
+        what was forbidden is part of the design.
+      </p>
+
+      <h2 id="schema">Row schema</h2>
+      <div class="table-wrap">
+        <table>
+          <caption>Columns of the register, and what each one is for.</caption>
+          <thead>
+            <tr>
+              <th scope="col">Column</th>
+              <th scope="col">Meaning</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr><td><code>ID</code></td><td><code>R-&lt;AREA&gt;-&lt;NNN&gt;</code>. Allocated in ascending order, never reused. See <a href="conventions.html#identifiers">identifiers</a>.</td></tr>
+            <tr><td><code>Area</code></td><td>The subject area code, allocated in the table below when a rule first needs it.</td></tr>
+            <tr><td><code>Statement</code></td><td>The rule itself, one sentence, using one reserved keyword. Self-contained: readable without the discussion that produced it.</td></tr>
+            <tr><td><code>Rationale</code></td><td>The failure the rule prevents. A rule whose rationale cannot be stated is a preference.</td></tr>
+            <tr><td><code>Enforcement</code></td><td>How conformance is checked: a type invariant, an assertion, a test, a review checklist item, or explicitly “review only”.</td></tr>
+            <tr><td><code>Source</code></td><td>The entity page, decision record or discussion where the rule originated.</td></tr>
+            <tr><td><code>Status</code></td><td><span class="badge proposed">proposed</span> · <span class="badge accepted">accepted</span> · <span class="badge superseded">superseded</span> · <span class="badge withdrawn">withdrawn</span>.</td></tr>
+            <tr><td><code>Rev</code></td><td>Revision of the statement. Incremented on any approved change; meaning-changing edits allocate a new ID instead.</td></tr>
+          </tbody>
+        </table>
+      </div>
+
+      <h2 id="areas">Area codes</h2>
+      <p>
+        Area codes are three to five uppercase letters, allocated here before first use and never
+        reassigned. A code names a subject, not a file, so it survives file renames.
+      </p>
+      <div class="table-wrap">
+        <table>
+          <caption>Allocated area codes.</caption>
+          <thead>
+            <tr>
+              <th scope="col">Code</th>
+              <th scope="col">Subject</th>
+              <th scope="col">Allocated by</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td colspan="3" class="empty">No area codes allocated yet. The first entity specification allocates the first code.</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+
+      <h2 id="register">Register</h2>
+      <div class="table-wrap">
+        <table>
+          <caption>All rules, newest identifier last.</caption>
+          <thead>
+            <tr>
+              <th scope="col">ID</th>
+              <th scope="col">Statement</th>
+              <th scope="col">Rationale</th>
+              <th scope="col">Enforcement</th>
+              <th scope="col">Source</th>
+              <th scope="col">Status</th>
+              <th scope="col">Rev</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td colspan="7" class="empty">
+                The register is empty. Rules are added when a design decision generalises —
+                and each enters as <span class="badge proposed">proposed</span> until approved.
+              </td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+
+      <h2 id="lifecycle">Lifecycle</h2>
+      <ol>
+        <li><strong>Proposal.</strong> A rule is drafted with rationale, enforcement and source, and enters as <span class="badge proposed">proposed</span>.</li>
+        <li><strong>Approval.</strong> The owner accepts or rejects it. Acceptance is the only act that puts a rule in force; see <a href="conventions.html#status-and-approval">status and approval</a>.</li>
+        <li><strong>Citation.</strong> Accepted rules are cited from source comments and tests by identifier alone, for example <code>// R-EXEC-004</code>. This is why identifiers are permanent.</li>
+        <li><strong>Supersession.</strong> When a rule no longer describes the design, a new rule is accepted and the old one is marked <span class="badge superseded">superseded</span> with a pointer. Both rows remain.</li>
+      </ol>
+      <div class="callout">
+        <span class="callout-title">Why identifiers rather than links</span>
+        <p>
+          A rule is cited far more often than it is read. A link breaks when a page is renamed; an
+          identifier still resolves through search, survives a file move, and can be written in a
+          commit message where no link can follow.
+        </p>
+      </div>
+
+      <h2 id="format-example">Format example</h2>
+      <p>
+        A completed row, shown for shape only. This is not a rule, carries the reserved example
+        area <code>EXAMPLE</code>, and is not part of the register.
+      </p>
+      <div class="table-wrap">
+        <table>
+          <caption>Format example — illustrative only, not normative.</caption>
+          <thead>
+            <tr>
+              <th scope="col">ID</th>
+              <th scope="col">Statement</th>
+              <th scope="col">Rationale</th>
+              <th scope="col">Enforcement</th>
+              <th scope="col">Source</th>
+              <th scope="col">Status</th>
+              <th scope="col">Rev</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td class="ids">R-EXAMPLE-001</td>
+              <td>A transition <strong>MUST</strong> name its linearization point, including the atomic operation and its memory ordering.</td>
+              <td>A transition without a named point is a race described as a design.</td>
+              <td>Review only — checked when a state model is accepted.</td>
+              <td><a href="conventions.html#transitions">SPEC-CONV §Transitions</a></td>
+              <td><span class="badge proposed">proposed</span></td>
+              <td>1</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+
+      <h2 id="change-log">Change log</h2>
+      <div class="table-wrap">
+        <table>
+          <caption>Revisions of the register.</caption>
+          <thead>
+            <tr>
+              <th scope="col">Rev</th>
+              <th scope="col">Change</th>
+              <th scope="col">Approved</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td>1</td>
+              <td>Register created: schema, area-code allocation procedure, lifecycle, empty register.</td>
+              <td><span class="badge accepted">accepted</span> with <a href="adr/0001-specification-format.html">ADR-0001</a></td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+
+      <footer class="page-footer">
+        <span>shuttle_async — specification</span>
+        <span>SPEC-RULES · rev 1</span>
+      </footer>
+    </main>
+  </div>
+
+  <script src="assets/vendor/mermaid.min.js"></script>
+  <script src="assets/spec.js"></script>
+</body>
+</html>
